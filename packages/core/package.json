@@ -1,0 +1,12 @@
+{
+  "name": "@pa-imgateway/core",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=24.9.0" },
+  "exports": {
+    ".": { "types": "./lib/src/index.d.ts", "default": "./lib/src/index.js" },
+    "./store": { "types": "./lib/src/store.d.ts", "default": "./lib/src/store.js" }
+  },
+  "files": ["lib"]
+}

@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "paths": { "@pa-imgateway/core": ["./packages/core/src/index.ts"], "@pa-imgateway/core/store": ["./packages/core/src/store.ts"] }
+  },
+  "include": ["packages/**/*.ts"],
+  "exclude": ["**/lib", "**/node_modules"]
+}

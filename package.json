@@ -1,0 +1,26 @@
+{
+  "name": "pa-imgateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.9.0"
+  },
+  "workspaces": [
+    "packages/core",
+    "packages/conformance",
+    "packages/dsh"
+  ],
+  "scripts": {
+    "test": "node --test packages/*/test/*.test.ts",
+    "test:integration": "node --test packages/dsh/test/integration/*.test.ts",
+    "typecheck": "tsc -p .",
+    "build": "tsc -p tsconfig.build.json && mkdir -p packages/core/lib packages/conformance/lib packages/dsh/lib && cp -R .tmp/build/core/. packages/core/lib && cp -R .tmp/build/conformance/. packages/conformance/lib && cp -R .tmp/build/dsh/. packages/dsh/lib"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh": "0.2.2-rc.5",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

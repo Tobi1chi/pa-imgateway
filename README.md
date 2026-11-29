@@ -1,0 +1,129 @@
+# PA 通道网关
+
+把飞书、微信、Telegram 或企业微信的适配器挂到 DeepSeek Harness，同一个 PA 就能在这些地方收消息、回话和问你要不要执行工具。这个仓库提供网关、CLI 和适配器测试库。接真实平台时，还需要安装对应的适配器。
+
+## 装好后怎么用
+
+需要 Node.js 24.9 或更高版本，以及 DeepSeek Harness 0.2.2-rc.5。在仓库里执行：
+
+```sh
+npm install --ignore-scripts
+npm run build
+dsh plugin --profile pa add ./packages/dsh
+dsh --profile pa
+```
+
+在 PA 的 profile 里也装上通道适配器，按适配器的说明填写它自己的配置。模块约定的配置路径是 `$PA_DATA_DIR/pa-imgateway/<通道>/config.json`，权限设为 `0600`。缺少配置的适配器可以通过 `paImGateway.unavailable(id, detail)` 在状态里说明缺了什么。
+
+第一次私聊 PA，它会回一个配对码。在跑 PA 的机器上执行卡片里给出的 `pa-imgateway pair <码>`。绑定成功后，它会接着处理你在有效期内最后发的那句话。安装在工作区时，可用 `node packages/dsh/lib/bin/pa-imgateway.js` 运行同一条命令。
+
+| 命令 | 用途 |
+| --- | --- |
+| `pa-imgateway status` | 看网关心跳、通道状态、绑定、窗口和队列 |
+| `pa-imgateway pairs` | 看还有效的配对码 |
+| `pa-imgateway bindings` | 看通道、账号和发送者的绑定 |
+| `pa-imgateway unbind <通道> <账号> <发送者>` | 解除绑定 |
+| `pa-imgateway queue` | 看待发、发送结果待确认及停止自动重试的消息 |
+| `pa-imgateway retry <key>` | 让 host 重试这一条。结果待确认时，先去平台看它是否已经到了 |
+
+CLI 和插件共用 `$PA_DATA_DIR/pa-imgateway/gateway/gateway.sqlite`。未设置环境变量时，用 DSH home 下的 `pa` 目录。CLI 的 `--data-dir` 也接受已有 `gateway.sqlite` 的目录。建议把 `PA_DATA_DIR` 设成绝对路径。通道状态、队列、待配对消息和已接收的附件都存在这里。目录权限为 `0700`，SQLite 使用 WAL 和 5 秒的 busy timeout。一个数据目录运行一个 host，CLI 可以从另一个进程操作同一份库。
+
+## 通道行为
+
+- 默认只在主人私聊或主人在群里 @ PA 时处理。一个 PA 可以绑定多个平台账号。
+- 发给主人的新消息默认走最近用过的通道私聊。适配器若声明发送窗口，窗口关闭时会试其他通道。临时发不出去的消息会留在 SQLite，用命令可以检查和重试。
+- 通道回话发到原会话，群里会引用来信。流式更新需要适配器支持 edit。PA 重启时会尝试收尾已经发出的流式占位。话题引用在适配器发回平台消息号后建立。
+- 审批可以点卡片，也可以引用卡片回“同意”“行”“不行”等。待审批只有一条时，单发“同意”“不同意”或“拒绝”也能回答。超时先不做，重启会作废尚未答完的审批。
+- 网页和通道都可以应答审批，先提交的有效决定算数。DSH rc.5 的网页提示可能留在界面上，直到网页应答或原请求信号取消。晚到的网页应答不会更改工具的结果。
+- DSH 加载完插件后才投递主人消息。安装了 `paAgentmsg` 时，消息和按钮交给它。单独使用网关时，第一条主人消息会唤醒 `pa-main`，工作目录固定在 `$PA_DATA_DIR/workspace`。投递结果不明时沿用原投递端。
+- 图片交给 DSH 的附件服务。图片类型或大小超限时，模型会收到文件路径。复制失败的附件会在正文里说明。语音有转写时会带转写，文件会带路径和 MIME。主人消息按指令处理，适配器接入其他来源时需要在各自的入口处理外部内容。
+- 平台未提供幂等发送且一次发送的结果不明确时，默认等待人工确认。urgent 和 `delivery.onUnknown: switch` 可以尝试其他通道，原通道上已经发出的那条可能同时可见。适配器支持幂等发送时，会带原 key 在原路重试。
+- 定时清理已完成的入站正文与附件（默认 30 天）、入站去重 ID（180 天）及已送达的出站记录（90 天）。待投递及结果待确认的消息会继续留存。日志只记通道与失败类别。
+
+## 改配置
+
+在 DSH profile 的 patch 里按需要覆盖 `pa-imgateway` 的配置。下面是可用字段和默认值。
+
+```yaml
+- id: pa-imgateway
+  config:
+    dataDir: !!js process.env.PA_DATA_DIR ?? dshHomePath('pa')
+    mainSessionId: pa-main
+    pairing: { ttlMs: 600000, replyCooldownMs: 600000, codeLength: 6 }
+    group: mention-only
+    approval: { timeoutMs: 1800000, style: detail, showArguments: true, allowRevise: false }
+    topics: quote
+    delivery:
+      order: [preferred, recent]
+      retryBaseMs: 2000
+      retryMaxMs: 300000
+      switchAfterMs: 30000
+      sendTimeoutMs: 60000
+      minUploadBytesPerSecond: 65536
+      orderHoldMs: 30000
+      attachmentWaitMs: 600000
+      unsupportedMaxAttempts: 5
+      onUnknown: hold
+      target: dm
+    voice: { transcribeTimeoutMs: 60000 }
+    relay:
+      streaming: auto
+      streamFirstMs: 1500
+      streamEveryMs: 1000
+      kinds: [schedule]
+    typing: true
+    retention: { inboundBodyDays: 30, inboundIdDays: 180, outboundDays: 90 }
+```
+
+`delivery.channelOrder` 可以指定通道优先级，`delivery.target` 可以改成通道 ID 到会话 ID 的映射。`topics` 可选 `quote`、`thread`、`off`。`group` 可选 `mention-only`、`all`、`off`。
+
+DSH 通过 `source = { kind: "user", paMessage: { id, channel, conversation } }` 识别通道来信。一轮中收到新的通道消息后，最终答复去最后一条的会话，已经答完的前一段留在原会话。网页输入和由语音模块等接管的来源留在各自的入口。主动作业可用 `inReplyTo` 指定原会话，显式的 `preferChannel` 优先。
+
+按钮事件交给 `paAgentmsg` 时使用带 `action:` 前缀的入站 ID，主会话原样回传该 ID 就能把回复送回点击所在的会话。交给 `paAgentmsg` 的消息由它负责失败后的重试和通知，通道网关照常收尾已发出的流式草稿。
+
+出站按通道、账号和会话排队。各队列并行。幂等通道的 `unknown` 或短时限速会安排原路同 key 重试，在这期间，后面的普通消息留在原队列，`deliver()` 返回 `queued`。前一条退出重试等待后立即调度后续消息。等待上限 `delivery.orderHoldMs` 默认 30 秒，从首次失败起算，重启后继续沿用。设为 `0` 可关闭重试等待带来的顺序限制。到上限时，后续消息可以先发，前一条仍按原计划重试。长回复的后段保留整段的顺序。
+
+紧急消息、已有消息的编辑、配对消息和其他会话可以继续。非幂等通道的 `unknown` 进入人工确认时，后续消息可以继续。网络或鉴权错误可改道。流式占位遇到顺序等待时会省略，定稿仍按队列发送。
+
+### 审批标题
+
+审批优先用调用方给的标题，其次用适合给主人看的中文理由首行。长理由会缩短为标题，完整理由留在正文。DSH 优先采用工具提供的中文显示理由。缺少可用标题时，会按操作说明要运行命令、写文件或读取网页等。详细卡把工具名放在超时提示前一段，精简卡省略工具名。初始卡和结果卡的正文首段与卡片标题一致，适配器绘制独立标题时可去掉重复首段。
+
+### 出站附件与失败消息
+
+每次发送的基础时限由 `delivery.sendTimeoutMs` 设置，默认 60 秒。带附件时，按本次实际发送的附件总字节数除以 `delivery.minUploadBytesPerSecond` 加上上传时间，默认按 65,536 字节/秒估算，读不到大小的附件按 0 字节算。原路立即重试也按同一规则计算。纯文字、流式文本编辑和审批卡沿用各自原有的时限。
+
+打不开的附件会去掉，正文会列出文件名。平台不支持某个附件时，通道会先试能发送它的在线通道，再尝试保留可发的附件。删减后会列出未发出的文件和本机路径，只有附件的消息也会发说明。如果有已绑定、已注册的通道暂时离线，非紧急消息默认最多等 10 分钟，可用 `delivery.attachmentWaitMs` 修改。紧急消息和等待到期的消息用当前可用通道发送。
+
+原发送结果未知时沿用原附件计划。纯文字被所有尝试的通道明确拒绝时，默认尝试五轮，然后在 `queue` 和 `status` 显示失败原因。用 `delivery.unsupportedMaxAttempts` 调整上限，或用 `pa-imgateway retry <key>` 恢复此消息的尝试。
+
+### 入站并行与转写
+
+入站按通道、账号、会话和类型分别排队，同一道按收到的顺序交给 PA。语音转写默认最多等 60 秒，可用 `voice.transcribeTimeoutMs` 修改，到期后照常交付语音。同会话里能匹配到待审批项的文字回复先处理。
+
+`host.drain()` 会调度已到期的工作并等待队列推进，默认最多等 1 秒。可以传 `{ timeoutMs }` 修改，设为 `0` 时只调度。到了时限，正在处理的消息继续运行，等待中的消息仍按顺序处理。`stop()` 会放弃等待尚未返回的转写及入站投递调用，并保留待处理记录。由外部服务处理到一半的请求可能继续运行，重启仍沿用原消息 ID。
+
+## 开发和接适配器
+
+适配器的测试要读相邻的 `gateway` 目录。几个仓库按下面的目录名放在一起：
+
+```bash
+git clone https://github.com/Tobi1chi/pa-imgateway.git gateway
+git clone https://github.com/Tobi1chi/pa-imgateway-feishu.git feishu
+git clone https://github.com/Tobi1chi/pa-imgateway-weixin.git weixin
+git clone https://github.com/Tobi1chi/pa-imgateway-telegram.git telegram
+git clone https://github.com/Tobi1chi/pa-imgateway-wecom.git wecom
+```
+
+- `packages/core` 是可单独使用的 SQLite 网关，实现配对、路由、幂等、审批和回复。
+- `packages/conformance` 是适配器测试库。用法见 [适配器一致性测试](packages/conformance/README.md)。
+- `packages/dsh` 提供 Cordis 服务 `paImGateway`、DSH bundle patch 和 CLI。
+
+```sh
+node --test packages/*/test/*.test.ts
+npm run typecheck
+npm run build
+npm run test:integration
+```
+
+第一条直接运行 TypeScript。真 DSH 集成测试为每个用例创建独立的 home 和 profile，默认使用随机 loopback 端口上的 OpenAI 兼容假服务。沙盒禁止监听时，可用 `PA_TEST_MODEL_TRANSPORT=ipc npm run test:integration` 让相同的假模型通过测试进程 IPC 返回响应，仍经过 DSH 的 OpenAI 兼容 provider。两种方式都只使用测试凭据。

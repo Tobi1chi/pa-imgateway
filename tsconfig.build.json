@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rewriteRelativeImportExtensions": true,
+    "declaration": true,
+    "rootDir": "packages",
+    "outDir": ".tmp/build"
+  },
+  "include": ["packages/*/src/**/*.ts", "packages/dsh/bin/**/*.ts"]
+}

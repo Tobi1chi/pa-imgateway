@@ -1,0 +1,10 @@
+{
+  "name": "@pa-imgateway/conformance",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=24.9.0" },
+  "exports": { ".": { "types": "./lib/src/index.d.ts", "default": "./lib/src/index.js" } },
+  "files": ["lib", "README.md"],
+  "dependencies": { "@pa-imgateway/core": "0.1.0" }
+}
