@@ -3,9 +3,23 @@ import { hostConfig } from "./config.ts";
 import { Inbound } from "./inbound.ts";
 import { Outbound, type ActiveAdapter } from "./outbound.ts";
 import { retain } from "./retention.ts";
-import { Relay } from "./relay.ts";
-import { enqueue, HEARTBEAT_MS, NEVER, Store, type Job } from "./store.ts";
+import { enqueue, HEARTBEAT_MS, NEVER, routeOf, Store, type Job, type Receipt } from "./store.ts";
 import type { ChannelAdapter, ChannelHost, ChannelHostOptions, ChannelStatus } from "./types.ts";
+
+// Remove once databases from the automatic relay have been retired.
+function recoverLegacyDrafts(store: Store, now: number) {
+  store.run(`UPDATE outbox SET state='cancelled',finishedAt=?,pinned=NULL WHERE state NOT IN ('sent','cancelled')
+    AND json_extract(payload,'$.ephemeral')=1`, now);
+  for (const draft of store.all<Receipt & { text: string }>(`SELECT r.*,json_extract(o.payload,'$.text') AS text
+    FROM receipt r JOIN outbox o USING(key) WHERE o.key LIKE 'relay:%:stream%'
+    AND NOT EXISTS (SELECT 1 FROM outbox f WHERE json_extract(f.payload,'$.finalizes')=r.key)`)) {
+    const match = /^(.*):stream(?::(\d+))?$/.exec(draft.key);
+    if (!match || store.get("SELECT 1 FROM outbox WHERE key IN (?,?)", match[1], `${match[1]}:part:${match[2] ?? 0}`)) continue;
+    enqueue(store, { key: `${draft.key}:interrupted`, text: draft.text.replace(/…$/, ""), urgent: true,
+      direct: true, destination: routeOf(draft), bypassWindow: true,
+      edit: { messageId: draft.messageId, suffix: "（说到一半断了）" }, presentation: { kind: "reply" } }, now);
+  }
+}
 
 export function createChannelHost(opts: ChannelHostOptions): ChannelHost {
   const now = opts.now ?? Date.now;
@@ -57,7 +71,10 @@ export function createChannelHost(opts: ChannelHostOptions): ChannelHost {
 
   const submit = async (job: Job) => {
     if (shutdown.signal.aborted) return { delivered: false, reason: "stopped" };
-    if (job.inReplyTo && !job.destination) job = { ...job, destination: store.inboundSource(job.inReplyTo)?.destination };
+    if (job.inReplyTo && !job.destination) {
+      const destination = store.inboundSource(job.inReplyTo)?.destination;
+      job = { ...job, destination, ...(destination && job.presentation?.kind === "reply" ? { retryFirst: true } : {}) };
+    }
     enqueue(store, job, now());
     const before = outbound.result(job.key);
     if (before.delivered || before.reason === "uncertain" || before.reason === "failed") return before;
@@ -65,12 +82,11 @@ export function createChannelHost(opts: ChannelHostOptions): ChannelHost {
     await outbound.running.get(job.key);
     return shutdown.signal.aborted ? { delivered: false, reason: "queued" } : outbound.result(job.key);
   };
-  const relay = new Relay(store, config, outbound, now, submit);
 
   store.run("UPDATE channel_status SET state='stopped',since=?,windowOpen=NULL WHERE state<>'stopped'", now());
   store.run("UPDATE attachment_gc SET readyAt=? WHERE readyAt=?", now(), NEVER);
+  recoverLegacyDrafts(store, now());
   outbound.recover();
-  relay.recover();
   approvals.recover();
   sweep();
   const timer = setInterval(() => {
@@ -157,7 +173,7 @@ export function createChannelHost(opts: ChannelHostOptions): ChannelHost {
       };
     },
     status() { heartbeat(); return store.statuses(); },
-    recipient: { id: "pa-imgateway", priority: 0, relayChannels: "all", deliver: submit },
+    recipient: { id: "pa-imgateway", priority: 0, deliver: submit },
     deliver: submit,
     requestApproval: request => shutdown.signal.aborted ? Promise.resolve("cancelled") : approvals.request(request),
     pairing: {
@@ -166,10 +182,40 @@ export function createChannelHost(opts: ChannelHostOptions): ChannelHost {
       bindings: () => store.bindings(),
       unbind: (channel, account, senderId) => store.unbind(channel, account, senderId),
     },
-    relay: {
-      begin: turn => { if (!shutdown.signal.aborted) relay.begin(turn); },
-      delta: (id, text) => relay.delta(id, text),
-      end: (id, text, options) => relay.end(id, text, options),
+    resolveImRoute(to, inReplyTo) {
+      const channels = [...new Set(store.bindings().map(binding => binding.channel))];
+      if (!channels.length) return to ? { error: "还没有绑定任何通道" } : { web: true };
+      if (!to) return { inReplyTo };
+      if (channels.includes(to)) return { preferChannel: to };
+      const targets = store.seenTargets();
+      const qualified = (target: typeof targets[number]) => `${target.channel}:${target.conversation}`;
+      const target = targets.find(target => qualified(target) === to) ?? targets.find(target => target.conversation === to);
+      if (target) return { destination: routeOf(target) };
+      return { error: `找不到目标 ${to}。可用通道 ${channels.join("、")}。可用会话 ${[...new Set(targets.map(qualified))].join("、") || "无"}` };
+    },
+    sendReply(d) {
+      return submit({ ...d, urgent: false, retryFirst: d.destination ? true : undefined, presentation: { kind: "reply" } });
+    },
+    startTyping(inReplyTo) {
+      const destination = config.typing && store.inboundSource(inReplyTo)?.destination;
+      if (!destination) return () => {};
+      const typing = () => {
+        const entry = adapters.get(destination.channel);
+        if (entry?.state === "connected" && entry.adapter.capabilities.typing && entry.adapter.typing) {
+          void Promise.resolve().then(() => entry.adapter.typing!(destination.conversation)).catch(() => {});
+        }
+      };
+      typing();
+      const timer = setInterval(typing, 5000);
+      timer.unref();
+      return () => clearInterval(timer);
+    },
+    async reportTurnFailure(key, inReplyTo) {
+      const source = store.inboundSource(inReplyTo);
+      if (source?.destination && source.dispatch !== "agentmsg") {
+        await submit({ key, destination: source.destination, direct: true, retryFirst: true, urgent: false,
+          text: "刚才出了点岔子，没弄成。你再说一遍我重试？", presentation: { kind: "reply" } });
+      }
     },
     async drain({ timeoutMs = 1000 } = {}) {
       if (shutdown.signal.aborted) return;
@@ -199,7 +245,7 @@ export function createChannelHost(opts: ChannelHostOptions): ChannelHost {
       }
       adapters.clear();
       for (const id of unavailable.keys()) setState(id, "stopped");
-      stopWork = Promise.allSettled([maintenance, relay.stop(), ...outbound.running.values(), ...inbound.ingress.values(), ...inbound.running.values(), ...stopping]).then(() => {
+      stopWork = Promise.allSettled([maintenance, ...outbound.running.values(), ...inbound.ingress.values(), ...inbound.running.values(), ...stopping]).then(() => {
         store.run("DELETE FROM heartbeat");
         store.close();
       });

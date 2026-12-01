@@ -10,9 +10,6 @@ export interface Job extends UserDelivery {
   attachmentDelivery?: AttachmentDelivery;
   destination?: Destination;
   direct?: boolean;
-  ephemeral?: boolean;
-  partial?: boolean;
-  finalizes?: string;
   resultOf?: string;
   bypassWindow?: boolean;
   presentation?: OutboundMessage["presentation"];
@@ -227,6 +224,11 @@ export class Store {
   }
   bindings(): Binding[] {
     return this.all<Binding>("SELECT channel,account,senderId,name FROM binding ORDER BY rowid").map(cleanBinding);
+  }
+
+  seenTargets() {
+    return this.all<Destination & { at: number; inboundSeq: number }>(`SELECT s.channel,s.account,s.conversation,s.at,s.inboundSeq,s.isGroup
+      FROM seen s JOIN binding b USING(channel,account,senderId) ORDER BY s.inboundSeq DESC`);
   }
   pairs(now: number): PendingPair[] {
     return this.all<PendingPair>(

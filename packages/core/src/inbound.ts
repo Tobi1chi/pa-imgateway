@@ -172,7 +172,7 @@ export class Inbound {
     }
     if (pair.lastReply !== null && now - pair.lastReply < this.config.pairing.replyCooldownMs) return;
     enqueue(this.store, { key: `pair:code:${pair.code}:${m.id}`,
-      text: `我们还没绑定。在 PA 那台机器上运行 \`pa-imgateway pair ${pair.code}\` 就行。这串码 ${Math.ceil(this.config.pairing.ttlMs / 60_000)} 分钟有效。`,
+      text: `我们还没绑定。在 PA 那台机器上运行 \`${process.env.PA_PAIR_COMMAND || "pa-imgateway pair"} ${pair.code}\` 就行。这串码 ${Math.ceil(this.config.pairing.ttlMs / 60_000)} 分钟有效。`,
       urgent: true, destination: routeOf(m), direct: true, bypassWindow: true, pairCode: pair.code }, now);
     this.store.run("UPDATE pair SET lastReply=? WHERE code=?", now, pair.code);
   }

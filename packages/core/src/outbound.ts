@@ -97,8 +97,6 @@ export class Outbound {
         }
       }
     }
-    this.store.run(`UPDATE outbox SET state='cancelled',finishedAt=? WHERE state='queued'
-      AND json_extract(payload,'$.ephemeral')=1`, this.now());
   }
 
   seen(route: Route): { at: number; inboundSeq: number } | undefined {
@@ -115,8 +113,7 @@ export class Outbound {
   }
 
   candidates(job: Job): Target[] {
-    const seen = this.store.all<Target>(`SELECT s.channel,s.account,s.conversation,s.at,s.inboundSeq,s.isGroup
-      FROM seen s JOIN binding b USING(channel,account,senderId) ORDER BY s.inboundSeq DESC`);
+    const seen = this.store.seenTargets();
     const recent = new Map<string, number>();
     for (const target of seen) if (!recent.has(target.channel)) recent.set(target.channel, target.inboundSeq!);
     const matching = seen.filter(target => {
@@ -229,8 +226,7 @@ export class Outbound {
     if (job.urgent || (job.direct && job.pairCode)) return false;
     const route = JSON.stringify(routeOf(target));
     if (!this.orderBarrier(row, route)) return false;
-    if (job.ephemeral) this.store.finishOutbox(row.key, "cancelled", this.now());
-    else this.store.run("UPDATE outbox SET waitRoute=? WHERE key=? AND state='queued'", route, row.key);
+    this.store.run("UPDATE outbox SET waitRoute=? WHERE key=? AND state='queued'", route, row.key);
     return true;
   }
 
@@ -242,7 +238,7 @@ export class Outbound {
       () => this.tryTarget(row, job, target, ambiguous, choice), park);
   }
 
-  inLane<T>(target: Route, urgent: boolean, seq: number, operation: () => Promise<T>, parked?: () => T | undefined): Promise<T> {
+  private inLane<T>(target: Route, urgent: boolean, seq: number, operation: () => Promise<T>, parked?: () => T | undefined): Promise<T> {
     const key = JSON.stringify([target.channel, target.account, target.conversation]);
     let lane = this.lanes.get(key);
     if (!lane) {
@@ -296,7 +292,6 @@ export class Outbound {
       ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
       ...(job.presentation ? { presentation: job.presentation } : {}),
       ...(topic !== undefined ? { topic } : {}),
-      ...(job.partial ? { partial: true } : {}),
     };
     const replyTo = target.replyTo ?? anchor;
     if (replyTo) outbound.replyTo = replyTo;
@@ -451,8 +446,7 @@ export class Outbound {
     });
     row = { ...row, channel: target.channel, route, idempotent: Number(idempotent),
       sendChoice: choice ? JSON.stringify(choice) : null };
-    const rest = job.presentation?.kind === "reply" && !job.ephemeral
-      ? splitMarkdown(outbound.text, entry.adapter.capabilities.maxTextLength) : [];
+    const rest = job.presentation?.kind === "reply" ? splitMarkdown(outbound.text, entry.adapter.capabilities.maxTextLength) : [];
     outbound.text = rest.shift() ?? outbound.text;
     const send = () => {
       const { sendTimeoutMs, minUploadBytesPerSecond } = this.config.delivery;
@@ -481,10 +475,6 @@ export class Outbound {
     }
     if (job.approval && !this.approvalPending(job.approval)) return "done";
     if (this.signal.aborted) return "done";
-    if (job.ephemeral) {
-      this.store.finishOutbox(row.key, "cancelled", this.now());
-      return "done";
-    }
     this.noteFailure(row.key);
     if (pinnedUnknown && result.reason !== "unknown" && result.reason !== "unsupported") {
       const delay = result.reason === "rate-limited" ? result.retryAfterMs : undefined;
@@ -530,10 +520,8 @@ export class Outbound {
   }
 
   private postpone(row: OutboxRow, pinned: string | null = null) {
-    const job = parse<Job>(row.payload);
-    this.store.run(`UPDATE outbox SET state=?,due=?,attempts=attempts+1,pinned=? WHERE key=? AND state IN ('queued','sending')`,
-      job.ephemeral ? "cancelled" : "queued", this.now() + retryDelay(this.config, row.attempts), pinned, row.key);
-    if (job.ephemeral) this.store.finishOutbox(row.key, "cancelled", this.now());
+    this.store.run(`UPDATE outbox SET state='queued',due=?,attempts=attempts+1,pinned=? WHERE key=? AND state IN ('queued','sending')`,
+      this.now() + retryDelay(this.config, row.attempts), pinned, row.key);
   }
 
   private approvalPending(id: string) {
@@ -546,9 +534,8 @@ export class Outbound {
     const text = editState.suffix
       ? job.text.slice(0, Math.max(0, entry.adapter.capabilities.maxTextLength - editState.suffix.length)) + editState.suffix
       : job.text;
-    const fragments = editState.fallback === undefined || job.presentation?.kind === "approval" ? [text] : splitMarkdown(text, entry.adapter.capabilities.maxTextLength);
     const outbound: OutboundMessage = { key: `${job.key}:edit`, conversation: target.conversation,
-      text: fragments[0] ?? "", presentation: job.presentation, buttons: [] };
+      text, presentation: job.presentation, buttons: [] };
     if (edit && entry.adapter.capabilities.edit) {
       this.store.run("UPDATE outbox SET state='sending',channel=?,route=? WHERE key=?",
         target.channel, JSON.stringify(routeOf(target)), row.key);
@@ -559,11 +546,6 @@ export class Outbound {
           this.store.transaction(() => {
             this.store.finishOutbox(row.key, "sent", this.now(), target.channel);
             this.store.run("UPDATE channel_status SET lastOutboundAt=? WHERE id=?", this.now(), target.channel);
-            if (job.presentation?.kind === "reply") {
-              this.store.run("UPDATE receipt SET key=?,outbound=? WHERE channel=? AND account=? AND conversation=? AND messageId=?",
-                job.key, JSON.stringify(outbound), target.channel, target.account, target.conversation, messageId);
-            }
-            this.appendReplyParts(row, job, target, fragments.slice(1));
           });
           return true;
         }

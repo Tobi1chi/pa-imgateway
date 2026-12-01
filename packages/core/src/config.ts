@@ -14,7 +14,6 @@ export function hostConfig(config: DeepPartial<HostConfig> = {}): HostConfig {
       target: (config.delivery?.target ?? "dm") as HostConfig["delivery"]["target"],
     },
     voice: { transcribeTimeoutMs: 60_000, ...config.voice },
-    relay: { streaming: "auto", streamFirstMs: 1500, streamEveryMs: 1000, kinds: ["schedule"], ...config.relay },
     typing: config.typing ?? true,
     retention: { inboundBodyDays: 30, inboundIdDays: 180, outboundDays: 90, ...config.retention },
   };

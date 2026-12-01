@@ -39,12 +39,6 @@ export const configSchema = Schema.object({
     target: Schema.union([Schema.const("dm"), Schema.dict(Schema.string())]).default("dm"),
   }),
   voice: Schema.object({ transcribeTimeoutMs: positive().default(defaults.voice.transcribeTimeoutMs) }),
-  relay: Schema.object({
-    streaming: choice(["auto", "off"]).default(defaults.relay.streaming),
-    streamFirstMs: Schema.number().min(0).default(defaults.relay.streamFirstMs),
-    streamEveryMs: positive().default(defaults.relay.streamEveryMs),
-    kinds: Schema.array(Schema.string()).default(defaults.relay.kinds),
-  }),
   typing: Schema.boolean().default(true),
   retention: Schema.object({
     inboundBodyDays: Schema.number().min(0).default(defaults.retention.inboundBodyDays),

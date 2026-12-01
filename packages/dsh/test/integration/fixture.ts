@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { join } from "node:path";
 import { installModelSelection } from "@deepseek-ai/dsh-agent";
 import type { Context } from "@deepseek-ai/cordis";
-import { createUserMessage } from "@deepseek-ai/dsh-llm";
+import { createUserMessage, type MessageId } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import type {} from "@deepseek-ai/dsh-user-approval";
@@ -23,9 +23,9 @@ export async function apply(ctx: Context) {
   const epoch = existsSync(counter) ? Number(readFileSync(counter, "utf8")) : 0;
   writeFileSync(counter, String(epoch + 1));
   const platform = new FakePlatform(platformDir, "feishu", epoch * 1_000_000);
-  const adapter = new FakeAdapter(platform);
+  const adapter = new FakeAdapter(platform, { idempotentSend: process.env.PA_FIXTURE_NON_IDEMPOTENT !== "1" });
   const history = join(platform.directory, "approval-receipts.jsonl");
-  const oldCards = existsSync(history) ? readFileSync(history, "utf8").trim().split("\n").map(line => JSON.parse(line) as {
+  const oldMessages = existsSync(history) ? readFileSync(history, "utf8").trim().split("\n").map(line => JSON.parse(line) as {
     id: string; conversation: string;
   }) : [];
   const restoredEdits: SentItem[] = [];
@@ -39,7 +39,7 @@ export async function apply(ctx: Context) {
   };
   const edit = adapter.edit.bind(adapter);
   adapter.edit = async (conversation, id, message) => {
-    if (!oldCards.some(card => card.id === id && card.conversation === conversation)) return edit(conversation, id, message);
+    if (!oldMessages.some(previous => previous.id === id && previous.conversation === conversation)) return edit(conversation, id, message);
     restoredEdits.push({ messageId: id, message });
     return { ok: true, messageIds: [id] };
   };
@@ -55,7 +55,10 @@ export async function apply(ctx: Context) {
   const actions: InboundAction[] = [];
   const decisions: ApprovalOutcome[] = [];
   const assistantEvents: string[] = [];
-  const turnEnds: { key: string; kind: string; code?: string }[] = [];
+  const turnEnds: { turn: number; kind: string; code?: string }[] = [];
+  const reminders: { text: string; replyTo?: string; web?: boolean }[] = [];
+  const toolResults: { text: string; isError?: boolean }[] = [];
+  const imCalls: Parameters<NonNullable<PaAgentmsg["imSend"]>>[0][] = [];
   let turns = 0;
 
   ctx.tools.register(defineTool({
@@ -64,6 +67,16 @@ export async function apply(ctx: Context) {
     parameters: { recipient: { type: "string", required: true }, apiKey: { type: "string", required: true } },
     output: { schema: { type: "string" }, render: (_a, result) => [{ type: "text", text: result }] },
     async execute() { executions++; return "done"; },
+  }));
+  ctx.tools.register(defineTool({
+    name: "fixture_check",
+    description: "Synthetic integration check",
+    parameters: { fail: { type: "boolean", required: true } },
+    output: { schema: { type: "string" }, render: (_a, text) => [{ type: "text", text }] },
+    async execute({ fail }) {
+      if (fail) throw new Error("检查失败");
+      return "检查完成";
+    },
   }));
   ctx.on("tools/pre-execute", async (execution, next) => execution.name === "fixture_send"
     ? { kind: "ask", reason: "Tool fixture_send requires approval.",
@@ -76,22 +89,33 @@ export async function apply(ctx: Context) {
   });
   ctx.on("session/event", (session, event) => {
     if (session.id === mainId && event.type === "turn/start") turns++;
+    if (session.id === mainId && event.type === "agent/inbox/spliced") {
+      for (const { source, content } of event.data.inserted) {
+        if (source.kind === "pa-imgateway") reminders.push({ replyTo: source.replyTo, web: source.web,
+          text: content.flatMap(block => block.type === "text" ? [block.text] : []).join("") });
+      }
+    }
     if (session.id === mainId && event.type === "turn/end") {
       const { reason, turn } = event.data;
-      turnEnds.push({ key: `relay:${session.id}:${turn}`, kind: reason.kind, ...(reason.kind === "error" ? { code: reason.error.code } : {}) });
+      turnEnds.push({ turn, kind: reason.kind, ...(reason.kind === "error" ? { code: reason.error.code } : {}) });
     }
     if (event.type === "approval/decided") decisions.push(event.data.outcome);
     if (session.id === mainId && event.type === "assistant/message") {
       assistantEvents.push(event.data.message.content.flatMap(block => block.type === "text" ? [block.text] : []).join(""));
     }
+    if (session.id === mainId && event.type === "tool/result") {
+      const { content, isError } = event.data.message;
+      toolResults.push({ text: content.flatMap(block => block.type === "text" ? [block.text] : []).join(""), isError });
+    }
   });
 
   const followup = (text: string, source: {
-    kind: "user"; rpcId?: string; paMessageIds?: string[]; paMessage?: Pick<UserMessage, "id" | "channel" | "conversation">;
-  }, steer = false) => {
+    kind: "user" | "pa-agentmsg"; rpcId?: string; replyTo?: string; paMessage?: Pick<UserMessage, "id" | "channel" | "conversation">;
+  }, steer = false, id?: MessageId) => {
     const agent = ctx.agents.get(mainId);
     if (!agent) throw new Error("主会话还没启动");
-    const message = createUserMessage({ source, content: [{ type: "text", text }] });
+    const input = createUserMessage({ source: source as { kind: "user" }, content: [{ type: "text", text }] });
+    const message = id ? { ...input, id } : input;
     if (steer) agent.steer(message);
     else agent.followup(message);
   };
@@ -107,9 +131,11 @@ export async function apply(ctx: Context) {
       case "image": return platform.injectImage();
       case "sent": return platform.sent();
       case "edits": return [...restoredEdits, ...platform.edits()];
-      case "stats": return { received, actions, decisions, executions, assistantEvents, turnEnds, registrations, cancellations,
-        live: !!ctx.agents.get(mainId), webPending: !!pendingWeb, turns,
-        recipient: recipient && { id: recipient.id, priority: recipient.priority, relayChannels: recipient.relayChannels } };
+      case "stats":
+        await new Promise<void>(resolve => setImmediate(resolve));
+        return { received, actions, decisions, executions, assistantEvents, turnEnds, registrations, cancellations,
+          live: !!ctx.agents.get(mainId), webPending: !!pendingWeb, turns, toolResults, imCalls, reminders, typings: platform.typings,
+          recipient: recipient && { id: recipient.id, priority: recipient.priority } };
       case "click": {
         const { id, button } = data as { id: string; button: string };
         return platform.clickButton(id, button);
@@ -127,7 +153,8 @@ export async function apply(ctx: Context) {
         return;
       }
       case "web-say": return followup(String(data), { kind: "user", rpcId: "fixture-web-rpc" });
-      case "legacy-say": return followup("旧来源格式", { kind: "user", paMessageIds: [String(data)] });
+      case "web-steer": return followup(String(data), { kind: "user", rpcId: "fixture-web-rpc" }, true);
+      case "voice-say": return followup(String(data), { kind: "user" }, false, "pa-voice:fixture" as MessageId);
       case "explicit-say": {
         const { text, ...paMessage } = data as { text: string; id: string; channel: string; conversation: string };
         return followup(text, { kind: "user", paMessage }, true);
@@ -144,19 +171,18 @@ export async function apply(ctx: Context) {
         drop?.();
         drop = undefined;
         if (!data) return;
-        const steer = ({ id, channel, conversation }: Pick<UserMessage, "id" | "channel" | "conversation">, text: string) =>
-          followup(text, { kind: "user", paMessage: { id, channel, conversation } }, true);
+        const steer = (replyTo: string, text: string) => followup(text, { kind: "pa-agentmsg", replyTo }, true);
         const accept = async () => ({ accepted: true, duplicate: false });
         const service: PaAgentmsg = {
           publish: accept,
           async userAction(action) {
             actions.push(action);
-            if (data === "steer") steer(action, `按钮 ${action.buttonId}`);
+            if (data === "steer" || data === "im-send") steer(action.id, `按钮 ${action.buttonId}`);
             return accept();
           },
           async userMessage(message) {
             received.push(message);
-            if (data === "steer") steer(message, message.text);
+            if (data === "steer" || data === "im-send") steer(message.id, message.text);
             return accept();
           },
           setUserRecipient(value) {
@@ -164,6 +190,14 @@ export async function apply(ctx: Context) {
             recipient = value;
             return () => { cancellations++; recipient = undefined; };
           },
+          imSend: data === "im-send" ? async message => {
+            imCalls.push(message);
+            if (message.text === "总线拒绝") return { error: "话题已关闭" };
+            if (message.text === "总线抛错") throw new Error("假总线异常");
+            if (message.text === "总线先记过") return { key: "bus:preexisting", duplicate: true };
+            return { key: "bus:record", buttons: [{ id: "bus-yes", label: "总线确认" }], topic: "bus-topic",
+              duplicate: message.text === "再送同键" };
+          } : undefined,
         };
         drop = ctx.provide("paAgentmsg", service);
         return;

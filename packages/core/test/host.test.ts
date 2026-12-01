@@ -360,48 +360,71 @@ test("重启作废审批，晚到点击只提示一次，已结束卡片不补�
   assert.equal(platform.sent().filter(m => m.message.text.includes("已经过期")).length, 1);
 });
 
-test("群聊 relay 引用来信并优先原会话重试，typing 和 turnId 幂等", async t => {
-  const { host, channel, bind } = await setup(t);
-  const { platform } = channel();
-  await bind(platform);
-  const id = await platform.injectGroupText("群里请求", { mentionedBot: true });
-  host.relay.begin({ turnId: "group", messageIds: [id] });
-  platform.failNext("network");
-  await host.relay.end("group", "群回复");
-  await host.relay.end("group", "不重复");
-  assert(platform.typings.includes("group"));
-  const writes = platform.sent().filter(m => m.message.key === "relay:group");
-  assert.equal(writes.length, 1);
-  assert.equal(writes[0].message.replyTo, id.split(":").at(-1));
-  assert.equal(writes[0].message.conversation, "group");
-});
-
-test("流式先发送占位，最终 edit 重试并发出余段", async t => {
-  const { host, channel, bind, advance } = await setup(t, { config: { relay: { streamFirstMs: 2, streamEveryMs: 2 } } });
-  const { platform } = channel("feishu", { maxTextLength: 100 });
-  await bind(platform);
-  const id = await platform.injectText("流式");
-  host.relay.begin({ turnId: "stream", messageIds: [id] });
-  host.relay.delta("stream", "先显示");
-  advance(2);
-  for (let i = 0; i < 20 && !platform.sent().some(m => m.message.text === "先显示…"); i++) await delay(2);
-  assert(platform.sent().some(m => m.message.text === "先显示…"));
-  platform.failNext("network");
-  const text = "这是一段。\n\n".repeat(25);
-  await host.relay.end("stream", text);
-  await host.drain();
-  const edited = platform.edits().at(-1)!;
-  const other = platform.sent().filter(m => m.message.key.startsWith("relay:stream:rest"));
-  assert.equal(edited.message.text + other.map(m => m.message.text).join(""), text);
-  assert.equal(edited.message.conversation, "dm");
-});
-
 test("Markdown 优先段落、句子和断行，保留可容纳的 fenced 代码块", () => {
   const text = "一句。又一句。\n\n```ts\nconsole.log(1);\n```\n\n后一句。";
   const parts = splitMarkdown(text, 32);
   assert.equal(parts.join(""), text);
   assert(parts.every(p => p.length <= 32));
   assert(parts.some(p => p.includes("```ts\nconsole.log(1);\n```")));
+});
+
+test("IM 路由优先已绑定的通道，明确会话不引用来信，只列仍有绑定的会话", async t => {
+  const { host, channel, bind } = await setup(t);
+  const feishu = channel("feishu").platform;
+  const weixin = channel("weixin").platform;
+  assert.deepEqual(host.resolveImRoute(), { web: true });
+  assert.deepEqual(host.resolveImRoute("feishu"), { error: "还没有绑定任何通道" });
+  await bind(feishu);
+  await bind(weixin);
+  const source = await feishu.injectGroupText("群消息", { conversation: "feishu", mentionedBot: true });
+  await feishu.injectGroupText("另一个群", { conversation: "other:group", mentionedBot: true });
+  assert.deepEqual(host.resolveImRoute(undefined, source), { inReplyTo: source });
+  assert.deepEqual(host.resolveImRoute("feishu", source), { preferChannel: "feishu" });
+  for (const to of ["other:group", "feishu:other:group"]) {
+    const route = host.resolveImRoute(to, source);
+    assert.deepEqual(route, { destination: { channel: "feishu", account: "bot", conversation: "other:group" } });
+    await host.sendReply({ ...route, key: to, text: "指定会话" });
+    assert.equal(feishu.sent().at(-1)?.message.replyTo, undefined);
+  }
+  assert.deepEqual(host.resolveImRoute("陌生会话"), { error: "找不到目标 陌生会话。可用通道 feishu、weixin。可用会话 feishu:other:group、feishu:feishu、weixin:dm、feishu:dm" });
+  assert(host.pairing.unbind("feishu", "bot", "owner"));
+  assert.deepEqual(host.resolveImRoute("feishu"), { error: "找不到目标 feishu。可用通道 weixin。可用会话 weixin:dm" });
+});
+
+test("旧库只收尾有回执又未定稿的占位，取消未发占位，第二次启动不再编辑", async t => {
+  const first = await setup(t);
+  const { platform } = first.channel();
+  await first.bind(platform);
+  await first.host.stop();
+  const store = new Store(first.dataDir);
+  t.after(() => store.close());
+  for (const [name, state, received] of [["unfinished", "sent", true], ["finished", "sent", true],
+    ["queued", "queued", false], ["sending", "sending", false]] as const) {
+    const key = `relay:${name}:stream`;
+    const text = `旧草稿 ${name}…`;
+    store.run("INSERT INTO outbox(key,payload,urgent,due,state) VALUES(?,?,0,0,?)", key,
+      JSON.stringify({ key, text, urgent: false, ephemeral: true, partial: true }), state);
+    if (received) store.run("INSERT INTO receipt VALUES(?, 'feishu', 'bot', 'dm', ?, NULL, ?, NULL)",
+      key, `draft-${name}`, JSON.stringify({ key, conversation: "dm", text, partial: true }));
+  }
+  store.run("INSERT INTO outbox(key,payload,urgent,due,state) VALUES('relay:finished:part:0',?,0,0,'sent')",
+    JSON.stringify({ text: "已定稿", finalizes: "relay:finished:stream" }));
+  const edits: unknown[] = [];
+  for (let restart = 0; restart < 2; restart++) {
+    const next = await setup(t, { dataDir: first.dataDir });
+    const { adapter, platform } = next.channel();
+    adapter.edit = async (_conversation, id, message) => {
+      edits.push([id, message.text, message.partial]);
+      return { ok: true, messageIds: [id] };
+    };
+    await next.host.drain();
+    assert.deepEqual(platform.sent(), []);
+    assert.deepEqual(edits, [["draft-unfinished", "旧草稿 unfinished（说到一半断了）", undefined]]);
+    await next.host.stop();
+  }
+  for (const name of ["queued", "sending"]) {
+    assert.equal(store.get<{ state: string }>("SELECT state FROM outbox WHERE key=?", `relay:${name}:stream`)?.state, "cancelled");
+  }
 });
 
 test("SIGKILL 发生在 send 内，重启对非幂等 hold、幂等原路重试", async t => {
@@ -457,8 +480,8 @@ test("原始数字按钮走 main.followup，按钮引起的回复能回原会话
   await host.drain();
   const reply = messages.at(-1)!;
   assert.equal(reply.text, "[点了按钮] 好的，发吧");
-  host.relay.begin({ turnId: "button-turn", messageIds: [reply.id] });
-  await host.relay.end("button-turn", "按钮往返完成");
+  assert.match(reply.id, /^action:/);
+  await host.sendReply({ key: "button-turn", inReplyTo: reply.id, text: "按钮往返完成" });
   assert.equal(platform.sent().at(-1)?.message.text, "按钮往返完成");
 });
 
@@ -468,8 +491,7 @@ for (const scenario of ["私聊", "群聊", "重复点击", "重启后重投"] a
     let readyForClick = scenario !== "重启后重投";
     const actionIds: string[] = [];
     const echo = async (id: string, text: string) => {
-      activeHost.relay.begin({ turnId: id, messageIds: [id] });
-      await activeHost.relay.end(id, text);
+      await activeHost.sendReply({ key: id, inReplyTo: id, text });
       return { accepted: true, duplicate: false };
     };
     const service = agentmsg({
@@ -519,63 +541,6 @@ for (const scenario of ["私聊", "群聊", "重复点击", "重启后重投"] a
     assert.equal(replies[0].message.replyTo, group ? item.messageId : undefined);
   });
 }
-
-const turnFailureNotice = "刚才出了点岔子，没弄成。你再说一遍我重试？";
-
-for (const viaAgentmsg of [false, true]) {
-  for (const draft of [false, true]) {
-    test(`失败轮次使用入站投递端判定是否提示（${viaAgentmsg ? "agentmsg" : "main"}，${draft ? "有" : "无"}草稿）`, async t => {
-      const service = agentmsg({});
-      let currentService = viaAgentmsg ? service : undefined;
-      const { host, channel, bind, advance } = await setup(t, {
-        agentmsg: () => currentService, config: { relay: { streamFirstMs: 5 } },
-      });
-      const { platform } = channel();
-      await bind(platform);
-      const id = await platform.injectText("接下来会失败");
-      await host.drain();
-      currentService = viaAgentmsg ? undefined : service;
-      t.mock.timers.enable({ apis: ["setTimeout"] });
-      const turnId = "failed-turn";
-      host.relay.begin({ turnId, messageIds: [id] });
-      if (draft) {
-        host.relay.delta(turnId, "先发一半");
-        advance(5);
-        t.mock.timers.tick(5);
-        await host.drain();
-        assert(platform.sent().some(sent => sent.message.text === "先发一半…" && sent.message.partial === true));
-      }
-      await host.relay.end(turnId, "", { failed: true });
-      assert.equal(platform.sent().filter(sent => sent.message.text === turnFailureNotice).length, viaAgentmsg || draft ? 0 : 1);
-      const finalEdits = platform.edits().filter(item => item.message.key === "relay:failed-turn:edit");
-      assert.equal(finalEdits.length, draft ? 1 : 0);
-      if (draft) {
-        assert.equal(finalEdits[0].message.text, "先发一半");
-        assert.equal(finalEdits[0].message.partial, undefined);
-      }
-    });
-  }
-}
-
-test("relay 缺少入站记录才警告，已解绑、显式禁止或无来源的轮次保持安静", async t => {
-  const warnings: string[] = [];
-  const { host, channel, bind } = await setup(t, { log: (level, msg) => { if (level === "warn") warnings.push(msg); } });
-  const { platform } = channel();
-  await bind(platform);
-  const known = await platform.injectText("隐私正文");
-  host.relay.begin({ turnId: "missing", messageIds: ["unknown-id"] });
-  await host.relay.end("missing", "不应发出的回复");
-  host.relay.begin({ turnId: "suppressed", messageIds: ["another-unknown"], suppress: true });
-  await host.relay.end("suppressed", "不应发出的回复");
-  host.relay.begin({ turnId: "scheduled", messageIds: [] });
-  await host.relay.end("scheduled", "定时消息");
-  assert(platform.sent().some(sent => sent.message.text === "定时消息"));
-  assert(host.pairing.unbind("feishu", "bot", "owner"));
-  host.relay.begin({ turnId: "unbound", messageIds: [known] });
-  await host.relay.end("unbound", "不应发出的回复");
-  assert.deepEqual(warnings, ["找不到通道回复对应的入站记录"]);
-  assert(!platform.sent().some(sent => sent.message.text === "不应发出的回复"));
-});
 
 test("实际 host 发送超时按 unknown，未落库的重试不会并发 send", async t => {
   const { host, channel, bind } = await setup(t);
@@ -772,7 +737,6 @@ test("收件人声明完整，inReplyTo 走原群聊，preferChannel 可覆盖",
   await w.platform.injectText("最近使用微信");
   assert.equal(host.recipient.id, "pa-imgateway");
   assert.equal(host.recipient.priority, 0);
-  assert.equal(host.recipient.relayChannels, "all");
   const d = { key: "reply-here", text: "回复原群", urgent: false, inReplyTo: id };
   assert.equal((await host.recipient.deliver(d)).channel, "feishu");
   assert.equal(f.platform.sent().at(-1)?.message.conversation, "group");
@@ -832,72 +796,6 @@ test("agentmsg 明确未接收后可回 main，结果未知时仍留在原投递
   await host.drain();
   assert(messages.some(m => m.text === "明确未收"));
   assert(!messages.some(m => m.text === "结果未知"));
-});
-
-test("SIGKILL 后用最后一次流式文本收尾，重启 edit 不带 partial", { timeout: 5000 }, async t => {
-  const dir = await mkdtemp(join(tmpdir(), "pa-host-stream-crash-"));
-  const child = fork(new URL("./crash-child.ts", import.meta.url), [dir, "stream"], { silent: true });
-  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); });
-  const [{ draft }] = await once(child, "message") as [{ draft: string }];
-  assert(draft);
-  const exited = once(child, "exit");
-  child.kill("SIGKILL");
-  assert.deepEqual(await exited, [null, "SIGKILL"]);
-  const { host, channel } = await setup(t, { dataDir: dir, now: Date.now });
-  const { adapter, platform } = channel();
-  const edits: { id: string; message: OutboundMessage }[] = [];
-  adapter.edit = async (_c, id, message) => { edits.push({ id, message }); return { ok: true, messageIds: [id] }; };
-  await host.drain();
-  assert.equal(edits.length, 1);
-  assert.equal(edits[0].id, draft);
-  assert.equal(edits[0].message.text, "最近一段（说到一半断了）");
-  assert.equal(edits[0].message.partial, undefined);
-  assert(!platform.sent().some(m => m.message.text.includes("说到一半")));
-});
-
-test("流式首发与中间 edit 带 partial，别的会话阻塞时照常更新和定稿", { timeout: 5000 }, async t => {
-  const { host, channel, bind, advance } = await setup(t, { config: { relay: { streamFirstMs: 2, streamEveryMs: 2 } } });
-  const f = channel("feishu");
-  const w = channel("weixin", { editNeedsPartial: true });
-  await bind(f.platform);
-  await bind(w.platform);
-  const blocker = Promise.withResolvers<SendResult>();
-  const entered = Promise.withResolvers<void>();
-  f.adapter.send = () => { entered.resolve(); return blocker.promise; };
-  const waiting = host.deliver({ key: "other-lane", text: "挂住", urgent: false, preferChannel: "feishu" });
-  await entered.promise;
-  const id = await w.platform.injectText("流式对话");
-  host.relay.begin({ turnId: "partial", messageIds: [id] });
-  host.relay.delta("partial", "开头");
-  advance(2);
-  for (let i = 0; i < 50 && !w.platform.sent().some(m => m.message.partial); i++) await delay(2);
-  assert.equal(w.platform.sent().at(-1)?.message.partial, true);
-  host.relay.delta("partial", "中间");
-  advance(2);
-  for (let i = 0; i < 50 && !w.platform.edits().some(m => m.message.text === "中间…"); i++) await delay(2);
-  assert.equal(w.platform.edits().at(-1)?.message.partial, true);
-  await host.relay.end("partial", "定稿");
-  assert.equal(w.platform.edits().at(-1)?.message.text, "定稿");
-  assert.equal(w.platform.edits().at(-1)?.message.partial, undefined);
-  blocker.resolve({ ok: true, messageIds: ["done"] });
-  await waiting;
-});
-
-test("追加消息切换 reply 路由，已完成的前一段单独发，未完成的只发最终段", async t => {
-  const { host, channel, bind } = await setup(t);
-  const { platform } = channel();
-  await bind(platform);
-  const a = await platform.injectText("A", { conversation: "alpha" });
-  const b = await platform.injectText("B", { conversation: "beta" });
-  host.relay.begin({ turnId: "steer", messageIds: [a] });
-  host.relay.begin({ turnId: "steer", messageIds: [b], previousText: "已经答完 A" });
-  await host.relay.end("steer", "最终回答 B");
-  const segment = platform.sent().filter(m => m.message.key.startsWith("relay:steer"));
-  assert.deepEqual(segment.map(m => [m.message.conversation, m.message.text]), [["alpha", "已经答完 A"], ["beta", "最终回答 B"]]);
-  host.relay.begin({ turnId: "move", messageIds: [a] });
-  host.relay.begin({ turnId: "move", messageIds: [a, b] });
-  await host.relay.end("move", "只给 B");
-  assert.deepEqual(platform.sent().filter(m => m.message.key.startsWith("relay:move")).map(m => m.message.conversation), ["beta"]);
 });
 
 test("审批点击在 ack 前改卡片，跨天时间和标题、摘要保留", async t => {
@@ -1518,41 +1416,6 @@ test("有序等待上限到期会唤醒队列，orderHoldMs 为零时可直接�
   assert.equal((await disabled.host.deliver({ key: "disabled-follow", text: "后", urgent: false })).delivered, true);
 });
 
-test("有序等待放行 urgent、配对、其他会话和已有编辑，未展示的流式预览让位", { timeout: 5000 }, async t => {
-  const { host, channel, bind, advance } = await setup(t, { config: { relay: { streamFirstMs: 2, streamEveryMs: 2 } } });
-  const { adapter, platform } = channel();
-  await bind(platform);
-  const user = await platform.injectText("可编辑的预览");
-  const elsewhere = await platform.injectText("另一个会话", { conversation: "other" });
-  host.relay.begin({ turnId: "already-streamed", messageIds: [user] });
-  host.relay.delta("already-streamed", "先发出");
-  advance(2);
-  for (let i = 0; i < 30 && !platform.sent().some(item => item.message.partial); i++) await delay(2);
-  assert(platform.sent().some(item => item.message.partial));
-  const original = adapter.send.bind(adapter);
-  let accepted = false;
-  adapter.send = m => m.key === "hold-this-lane" && !accepted
-    ? Promise.resolve({ ok: false, reason: "rate-limited", detail: "速率限制", retryAfterMs: 2000 }) : original(m);
-  assert.equal((await host.deliver({ key: "hold-this-lane", text: "前一条", urgent: false, inReplyTo: user })).reason, "queued");
-  assert.equal((await host.deliver({ key: "urgent-exempt", text: "紧急", urgent: true, inReplyTo: user })).delivered, true);
-  assert.equal((await host.deliver({ key: "other-exempt", text: "别处", urgent: false, inReplyTo: elsewhere })).delivered, true);
-  await platform.injectText("配对", { senderId: "visitor", conversation: "dm" });
-  await host.drain();
-  assert(platform.sent().some(item => item.message.key.startsWith("pair:code:") && item.message.conversation === "dm"));
-  await host.relay.end("already-streamed", "定稿，以编辑发出");
-  assert(platform.edits().some(item => item.message.text === "定稿，以编辑发出"));
-  host.relay.begin({ turnId: "blocked-stream", messageIds: [user] });
-  host.relay.delta("blocked-stream", "不要越过");
-  advance(2);
-  await delay(8);
-  await host.relay.end("blocked-stream", "等前一条的最终文本");
-  assert(!platform.sent().some(item => item.message.key.startsWith("relay:blocked-stream")));
-  accepted = true;
-  advance(1998);
-  await host.drain();
-  assert.deepEqual(platform.sent().slice(-2).map(item => item.message.key), ["hold-this-lane", "relay:blocked-stream"]);
-});
-
 test("非幂等 unknown 和会改道的 network、auth 不产生会话等待", async t => {
   const { host, channel, bind } = await setup(t);
   const alternate = channel("weixin");
@@ -1581,7 +1444,7 @@ test("长回复后段继承整段顺序，已入 lane 的普通消息等待后�
   const allowFirst = Promise.withResolvers<void>();
   const send = adapter.send.bind(adapter);
   let stalled = false;
-  const root = "relay:long-order";
+  const root = "im:long-order";
   adapter.send = async m => {
     if (m.key === root) { firstLeg.resolve(); await allowFirst.promise; }
     if (m.key === root + ":rest:1" && !stalled) {
@@ -1590,9 +1453,8 @@ test("长回复后段继承整段顺序，已入 lane 的普通消息等待后�
     }
     return send(m);
   };
-  host.relay.begin({ turnId: "long-order", messageIds: [user] });
   const text = "回复段落，需要一起发送。\n\n".repeat(18);
-  const complete = host.relay.end("long-order", text);
+  const complete = host.sendReply({ key: root, inReplyTo: user, text });
   await firstLeg.promise;
   const follows = host.deliver({ key: "after-long", text: "后来一条", urgent: false, inReplyTo: user });
   allowFirst.resolve();

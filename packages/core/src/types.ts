@@ -20,14 +20,16 @@ export interface UserDelivery {
   urgent: boolean; preferChannel?: string; attachments?: Attachment[]; inReplyTo?: string;
 }
 export interface UserRecipient {
-  id?: string; priority?: number; relayChannels?: "all" | string[];
+  id?: string; priority?: number;
   deliver(d: UserDelivery): Promise<{ delivered: boolean; channel?: string; reason?: string }>;
 }
+type ImSendRecord = { key: string; buttons?: Button[]; topic?: string; duplicate: boolean } | { error: string };
 export interface PaAgentmsg {
   publish(event: ExternalEvent): Promise<{ accepted: boolean; duplicate: boolean }>;
   userMessage(m: UserMessage): Promise<{ accepted: boolean; duplicate: boolean }>;
   userAction(a: InboundAction): Promise<{ accepted: boolean; duplicate: boolean }>;
   setUserRecipient(r: UserRecipient): () => void;
+  imSend?(m: { session: string; text: string; options?: string[]; topic?: string }): ImSendRecord | Promise<ImSendRecord>;
 }
 export interface PaImGateway<Image = { type: "image" }> {
   register(a: ChannelAdapter): () => void;
@@ -113,7 +115,6 @@ export interface HostConfig {
     onUnknown: "hold" | "switch"; target: "dm" | Record<string, string>;
   };
   voice: { transcribeTimeoutMs: number };
-  relay: { streaming: "auto" | "off"; streamFirstMs: number; streamEveryMs: number; kinds: string[] };
   typing: boolean;
   retention: { inboundBodyDays: number; inboundIdDays: number; outboundDays: number };
 }
@@ -147,11 +148,14 @@ export interface ChannelHost {
     bindings(): Binding[];
     unbind(channel: string, account: string, senderId: string): boolean;
   };
-  relay: {
-    begin(turn: { turnId: string; messageIds: string[]; previousText?: string; suppress?: boolean }): void;
-    delta(turnId: string, fullTextSoFar: string): void;
-    end(turnId: string, finalText: string, opts?: { failed?: boolean }): Promise<void>;
-  };
+  resolveImRoute(to?: string, inReplyTo?: string): ImRoute | { web: true } | { error: string };
+  sendReply(d: Omit<UserDelivery, "urgent"> & ImRoute): ReturnType<UserRecipient["deliver"]>;
+  startTyping(inReplyTo: string): () => void;
+  reportTurnFailure(key: string, inReplyTo: string): Promise<void>;
   drain(options?: { timeoutMs?: number }): Promise<void>;
   stop(): Promise<void>;
 }
+import type { Destination } from "./store.ts";
+
+
+type ImRoute = { preferChannel?: string; destination?: Destination; inReplyTo?: string };

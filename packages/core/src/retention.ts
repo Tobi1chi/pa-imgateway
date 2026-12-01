@@ -38,7 +38,7 @@ export async function retain(store: Store, dataDir: string, config: HostConfig["
         AND NOT EXISTS (SELECT 1 FROM approval a WHERE a.key=o.key AND a.state='pending')
         AND NOT EXISTS (SELECT 1 FROM outbox child WHERE child.state IN ('queued','sending','uncertain','failed') AND (
           json_extract(child.payload,'$.afterKey')=o.key OR json_extract(child.payload,'$.receiptKey')=o.key OR
-          json_extract(child.payload,'$.finalizes')=o.key OR json_extract(child.payload,'$.resultOf')=o.key))
+          json_extract(child.payload,'$.resultOf')=o.key))
       ORDER BY COALESCE(o.finishedAt,o.due),o.seq LIMIT ?`, oldSends, BATCH);
     for (const { key } of jobs) {
       store.run(`DELETE FROM topic WHERE EXISTS (SELECT 1 FROM receipt r WHERE r.key=?

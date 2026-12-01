@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { Store } from "../../../core/src/store.ts";
-import type { ApprovalOutcome, InboundAction, UserMessage } from "../../../core/src/index.ts";
+import type { ApprovalOutcome, InboundAction, OutboundMessage, UserMessage } from "../../../core/src/index.ts";
 import type { SentItem } from "../../../conformance/src/index.ts";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -25,43 +25,91 @@ const q = JSON.stringify;
 interface WireMessage {
   role: string;
   content?: string | { type: string; text?: string; image_url?: { url: string } }[];
+  tool_calls?: unknown[];
 }
 interface Stats {
   received: UserMessage[]; actions: InboundAction[]; decisions: ApprovalOutcome[]; executions: number; assistantEvents: string[];
-  turnEnds: { key: string; kind: string; code?: string }[];
+  turnEnds: { turn: number; kind: string; code?: string }[];
+  reminders: { text: string; replyTo?: string; web?: boolean }[];
   registrations: number; cancellations: number; live: boolean; webPending: boolean; turns: number;
-  recipient?: { id: string; priority: number; relayChannels: string };
+  toolResults: { text: string; isError?: boolean }[]; typings: string[];
+  imCalls: { session: string; text: string; options?: string[]; topic?: string }[];
+  recipient?: { id: string; priority: number };
 }
-
+type ImArgs = { text: string; options?: string[]; files?: string[]; topic?: string; to?: string };
+type Step = { send: ImArgs[] } | { checkFails: boolean } | { final: string } | { reasoning: string };
+const plan = (...steps: Step[]) => "im-fixture " + q(steps);
+const send = (...args: ImArgs[]): Step => ({ send: args });
+const plain = (text: string) => plan({ final: text });
+const reasoningOnly = plan({ reasoning: "没有要回复的正文" });
+const toolResult = (text: string, isError = false) => ({ text: isError ? `Error: ${text}` : text, isError });
+const imResult = (text: string) => toolResult(`${text}。没别的事就直接结束，不用再写正文`);
+const reminderText = "上一轮的正文用户没看到。要让用户看到，就用 im_send 发一遍；不用让用户知道就直接结束，什么也不写。";
 function model() {
   const requests: WireMessage[][] = [];
+  const childTools: string[][] = [];
+  const finishChild = Promise.withResolvers<void>();
+  const gates = new Map<string, { requested: () => void; release: () => void; wait: Promise<void> }>();
+  let reminderSteps: Step[] = [{ final: "" }];
   let serial = 0;
-  const firstSteer = Promise.withResolvers<void>();
+  const holdReply = (prompt: string, round = 0) => {
+    const requested = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    gates.set(`${round}:${prompt}`, { requested: requested.resolve, release: release.resolve, wait: release.promise });
+    return { requested: requested.promise, release: release.resolve };
+  };
   const respond = async (raw: string) => {
-    const body = JSON.parse(raw) as { messages: WireMessage[]; model: string };
+    const body = JSON.parse(raw) as { messages: WireMessage[]; model: string; tools?: { function: { name: string } }[] };
     requests.push(body.messages);
     const lastHuman = body.messages.findLastIndex(message => message.role === "user"
       && !(typeof message.content === "string" && message.content.startsWith("<system-reminder>")));
     const last = body.messages[lastHuman];
     const prompt = typeof last?.content === "string" ? last.content : last?.content?.map(block => block.text).join("") ?? "";
-    if (prompt === "steer-first") await firstSteer.promise;
+    const round = body.messages.slice(lastHuman + 1).filter(m => m.role === "assistant" && m.tool_calls?.length).length;
+    const gate = gates.get(`${round}:${prompt}`);
+    if (gate) { gate.requested(); await gate.wait; }
+    const tools = body.tools?.map(tool => tool.function.name) ?? [];
     const images = Array.isArray(last?.content) && last.content.some(block => block.type === "image_url");
-    const call = prompt.startsWith("ask-") && !body.messages.slice(lastHuman + 1).some(m => m.role === "tool");
+    const child = prompt.includes("完成假子任务");
+    if (child) { childTools.push(tools); await finishChild.promise; }
+    const notice = prompt.includes("Background subagent fixture-worker finished") && prompt.includes("假子任务已完成");
     const history = body.messages.some(m => m.role === "user" && typeof m.content === "string" && m.content.includes("记住星星"));
-    const answer = images ? "看到了图片" : call ? "" : prompt.startsWith("ask-") ? "审批轮结束"
-      : prompt === "还记得吗" ? (history ? "记得星星" : "没见过星星") : `收到 ${prompt}`;
+    let answer = "";
+    let reasoning = "这一轮没有其他操作";
+    let calls: { name: string; args: object }[] = [];
+    if (prompt.startsWith("im-fixture ") || prompt.includes(reminderText)) {
+      const steps = prompt.startsWith("im-fixture ") ? JSON.parse(prompt.slice("im-fixture ".length)) as Step[] : reminderSteps;
+      const step = steps[round];
+      if (step && "send" in step) calls = step.send.map(args => ({ name: "im_send", args }));
+      else if (step && "checkFails" in step) calls = [{ name: "fixture_check", args: { fail: step.checkFails } }];
+      else if (step && "final" in step) { answer = step.final; reasoning = ""; }
+      else if (step) reasoning = step.reasoning;
+    } else if (prompt === "agentmsg-empty-response") reasoning = "";
+    else if (prompt === "启动后台任务") {
+      if (!round) calls = [{ name: "subagent", args: { name: "fixture-worker", description: "执行后台测试任务", prompt: "完成假子任务" } }];
+    } else if (child) {
+      if (!round) calls = [{ name: "im_send", args: { text: "子 agent 越权消息" } }];
+      else answer = "假子任务已完成";
+    } else if (prompt.startsWith("ask-") && !round) {
+      answer = "这是中间工具步骤";
+      calls = [{ name: "fixture_send", args: { recipient: "测试收件人", apiKey: "伪造值不可展示" } }];
+    } else if (notice) answer = "后台任务结果已核对";
+    else if (tools.includes("im_send") && round <= Number(prompt.startsWith("ask-"))) {
+      calls = [{ name: "im_send", args: { text: images ? "看到了图片"
+        : prompt.startsWith("ask-") ? "审批轮结束" : prompt === "还记得吗" ? (history ? "记得星星" : "没见过星星") : `收到 ${prompt}` } }];
+    }
     const id = `chatcmpl-fixture-${++serial}`;
     const chunks: string[] = [];
     const chunk = (delta: object, finish_reason: string | null) => {
       chunks.push(`data: ${q({ id, model: body.model, created: 1, object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
     };
     chunk({ role: "assistant" }, null);
-    if (call) {
-      chunk({ content: "这是中间工具步骤" }, null);
-      chunk({ tool_calls: [{ index: 0, id: `call_${serial}`, type: "function",
-        function: { name: "fixture_send", arguments: q({ recipient: "测试收件人", apiKey: "伪造值不可展示" }) } }] }, null);
-    } else if (prompt !== "agentmsg-empty-response") chunk({ content: answer }, null);
-    chunk({}, call ? "tool_calls" : "stop");
+    if (answer && (!calls.length || answer === "这是中间工具步骤")) chunk({ content: answer }, null);
+    if (!answer && !calls.length && reasoning) chunk({ reasoning_content: reasoning }, null);
+    if (calls.length) chunk({ tool_calls: calls.map(({ name, args }, index) => ({
+      index, id: `call_${serial}_${index}`, type: "function", function: { name, arguments: q(args) },
+    })) }, null);
+    chunk({}, calls.length ? "tool_calls" : "stop");
     return chunks.join("") + "data: [DONE]\n\n";
   };
   const server = createServer(async (request, response) => {
@@ -73,7 +121,9 @@ function model() {
     const result = await respond(Buffer.concat(body).toString());
     response.writeHead(200, { "Content-Type": "text/event-stream" }).end(result);
   });
-  return { server, respond, requests, firstSteer };
+  const releaseReplies = () => { for (const gate of gates.values()) gate.release(); };
+  return { server, respond, requests, childTools, finishChild, holdReply, releaseReplies,
+    replyToReminder: (...steps: Step[]) => { reminderSteps = steps; } };
 }
 
 async function eventually<T>(probe: () => Promise<T | undefined | false>, why: string, diagnostics?: () => string): Promise<T> {
@@ -106,7 +156,11 @@ async function environment(t: TestContext) {
     assert(address && typeof address === "object");
     port = address.port;
   }
-  t.after(() => { fake.firstSteer.resolve(); fake.server.closeAllConnections(); fake.server.close(); });
+  t.after(() => {
+    fake.finishChild.resolve();
+    fake.releaseReplies();
+    fake.server.closeAllConnections(); fake.server.close();
+  });
   const env = {
     PATH: process.env.PATH,
     HOME: directory, TMPDIR: directory, XDG_CONFIG_HOME: join(directory, "xdg"),
@@ -117,7 +171,8 @@ async function environment(t: TestContext) {
   const cliRun = async (...args: string[]) => (await execute(process.execPath, [cli, ...args], { env })).stdout;
   let bootNumber = 0;
 
-  async function boot(opts: { timeout?: number; holdLoader?: boolean; unsupportedMaxAttempts?: number } = {}) {
+  async function boot(opts: { timeout?: number; holdLoader?: boolean; unsupportedMaxAttempts?: number; typing?: boolean;
+    oldRelay?: boolean; nonIdempotent?: boolean } = {}) {
     const patch = join(directory, `patch-${++bootNumber}.yml`);
     const disabled = ["hmr", "session-title-llm", "llm-deepseek"];
     await writeFile(patch, `
@@ -143,7 +198,8 @@ ${disabled.map(id => `- id: ${id}\n  disabled: true`).join("\n")}
 - id: pa-imgateway
   config:
     dataDir: ${q(dataDir)}
-    relay: { streaming: off }
+    typing: ${opts.typing ?? true}
+${opts.oldRelay ? "    relay: { streaming: auto, streamFirstMs: 1, kinds: [schedule] }" : ""}
     delivery: { unsupportedMaxAttempts: ${opts.unsupportedMaxAttempts ?? 5} }
     approval: { timeoutMs: ${opts.timeout ?? 2400} }
 - insert:
@@ -151,7 +207,8 @@ ${disabled.map(id => `- id: ${id}\n  disabled: true`).join("\n")}
       name: ${q(fixture)}
 `);
     const child = spawn(process.execPath, [...(ipcModel ? ["--import", modelIpc] : []), dsh, "--profile", "pa-imgateway-test", "--patch", patch], {
-      cwd: directory, env: { ...env, ...(opts.holdLoader ? { PA_FIXTURE_HOLD_LOADER: "1" } : {}) }, stdio: ["ignore", "pipe", "pipe", "ipc"],
+      cwd: directory, env: { ...env, ...(opts.holdLoader ? { PA_FIXTURE_HOLD_LOADER: "1" } : {}),
+        ...(opts.nonIdempotent ? { PA_FIXTURE_NON_IDEMPOTENT: "1" } : {}) }, stdio: ["ignore", "pipe", "pipe", "ipc"],
     });
     let logs = "";
     for (const stream of [child.stdout, child.stderr]) stream?.on("data", (value: Buffer) => { logs = (logs + value.toString()).slice(-3500); });
@@ -214,7 +271,10 @@ ${disabled.map(id => `- id: ${id}\n  disabled: true`).join("\n")}
     assert(code, "配对提示里缺少六位码");
     assert.match(await cliRun("pair", code), /绑好了/);
     await app.find("绑好了");
-    if (expectReply) await app.find(`收到 ${text}`);
+    if (expectReply) {
+      await app.find(`收到 ${text}`);
+      await app.wait(async () => (await app.stats()).turnEnds.length > 0, "配对后首轮未结束");
+    }
     return id;
   };
   return { boot, pair, cliRun, fake, dataDir };
@@ -235,6 +295,500 @@ test("真 DSH 配对、无 agentmsg 的 followup、模型回复和图片", { tim
   assert.match(await env.cliRun("status"), /未运行/);
 });
 
+type App = Awaited<ReturnType<Awaited<ReturnType<typeof environment>>["boot"]>>;
+
+async function nextTurnEnd(app: App, before: Stats) {
+  const after = await app.wait(async () => {
+    const stats = await app.stats();
+    return stats.turnEnds.length > before.turnEnds.length && stats;
+  }, "等待 DSH 轮结束");
+  assert.equal(after.turns, before.turns + 1);
+  assert.equal(after.turnEnds.length, before.turnEnds.length + 1);
+  assert.equal(after.reminders.length, before.reminders.length);
+  return after;
+}
+
+async function remindedTurns(app: App, before: Stats) {
+  const after = await app.wait(async () => {
+    const stats = await app.stats();
+    return stats.turnEnds.length >= before.turnEnds.length + 2 && stats;
+  }, "等待正常轮和提醒轮结束");
+  assert.equal(after.turns, before.turns + 2);
+  assert.equal(after.turnEnds.length, before.turnEnds.length + 2);
+  assert.equal(after.turnEnds.at(-2)?.kind, "completed");
+  assert.equal(after.reminders.length, before.reminders.length + 1);
+  return after;
+}
+
+test("旧 relay 配置可以启动，提醒轮仍只写正文时不会再补一轮", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot({ oldRelay: true, typing: false });
+  await env.pair(app);
+  const before = await app.stats();
+  const sent = await app.sent();
+  env.fake.replyToReminder({ final: "提醒轮仍只写正文" });
+  await app.cmd("say", plain("用户没有收到的正文"));
+  const after = await remindedTurns(app, before);
+  assert.deepEqual(after.assistantEvents.slice(before.assistantEvents.length), ["用户没有收到的正文", "提醒轮仍只写正文"]);
+  assert.equal(after.turnEnds.at(-1)?.kind, "completed");
+  assert.deepEqual(await app.sent(), sent);
+  assert.deepEqual(await app.edits(), []);
+  assert.deepEqual((await app.stats()).typings, []);
+});
+
+test("网页与群聊漏发后补一轮，im_send 沿用原路由和群聊引用", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot();
+  await env.pair(app);
+  for (const web of [true, false]) {
+    const before = await app.stats();
+    const baseline = (await app.sent()).length;
+    const text = web ? "网页补发" : "群聊补发";
+    env.fake.replyToReminder(send({ text }));
+    const replyTo = web
+      ? await app.cmd<undefined>("web-say", plain(text))
+      : await app.cmd<string>("say-in", { conversation: "missed-group", group: true, text: plain(text) });
+    const after = await remindedTurns(app, before);
+    assert.deepEqual(after.reminders.at(-1), { text: reminderText, web, ...(replyTo ? { replyTo } : {}) });
+    assert.deepEqual(after.toolResults.slice(before.toolResults.length), [imResult(web ? "已显示在网页" : "已送达（feishu）")]);
+    const sent = (await app.sent()).slice(baseline).map(({ message }) => [message.text, message.conversation, message.replyTo]);
+    assert.deepEqual(sent, web ? [] : [[text, "missed-group", replyTo?.split(":").at(-1)]]);
+  }
+});
+
+test("提醒轮空回复不补也不发通道失败提示", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot();
+  await env.pair(app);
+  const before = await app.stats();
+  const baseline = (await app.sent()).length;
+  const replyTo = await app.cmd<string>("say-in", { conversation: "silent-group", group: true, text: plain("提醒后不需要补发") });
+  const after = await remindedTurns(app, before);
+  assert.deepEqual(after.reminders.at(-1), { text: reminderText, web: false, replyTo });
+  assert.equal(after.turnEnds.at(-1)?.code, "EMPTY_RESPONSE");
+  assert.equal((await app.sent()).length, baseline);
+});
+
+test("用户网页插话后只写正文时，先前成功的 im_send 不阻止提醒", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot();
+  await env.pair(app);
+  const before = await app.stats();
+  const baseline = (await app.sent()).length;
+  const first = plan(send({ text: "插话前已经回复" }));
+  const gate = env.fake.holdReply(first, 1);
+  const replyTo = await app.cmd<string>("say-in", { conversation: "interrupt-group", group: true, text: first });
+  await gate.requested;
+  await app.find("插话前已经回复");
+  await app.cmd("web-steer", plain("插话后只写正文"));
+  env.fake.replyToReminder(send({ text: "回复网页插话" }));
+  gate.release();
+  const after = await remindedTurns(app, before);
+  assert.deepEqual(after.reminders.at(-1), { text: reminderText, replyTo, web: true });
+  assert.deepEqual(after.toolResults.slice(before.toolResults.length), [imResult("已送达（feishu）"), imResult("已显示在网页")]);
+  assert.deepEqual((await app.sent()).slice(baseline).map(({ message }) => message.text), ["插话前已经回复"]);
+});
+
+test("正常轮只有推理或调完其他工具后空回复，都不补提醒", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot();
+  await env.pair(app);
+  const before = await app.stats();
+  const baseline = (await app.sent()).length;
+  await app.cmd("web-say", reasoningOnly);
+  const reasoning = await nextTurnEnd(app, before);
+  assert.equal(reasoning.turnEnds.at(-1)?.kind, "completed");
+  assert.deepEqual(reasoning.assistantEvents.slice(before.assistantEvents.length), [""]);
+  await app.cmd("web-say", plan({ checkFails: false }, { final: "" }));
+  const empty = await nextTurnEnd(app, reasoning);
+  assert.equal(empty.turnEnds.at(-1)?.code, "EMPTY_RESPONSE");
+  assert.deepEqual(empty.toolResults.slice(reasoning.toolResults.length), [toolResult("检查完成")]);
+  assert.equal((await app.sent()).length, baseline);
+});
+
+test("两种语音来源只写正文都不补提醒", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot();
+  await env.pair(app);
+  const before = await app.stats();
+  const baseline = (await app.sent()).length;
+  await app.cmd("explicit-say", { id: "voice-fixture", channel: "voice", conversation: "voice", text: plain("语音通道路由") });
+  const channel = await nextTurnEnd(app, before);
+  assert.equal(channel.assistantEvents.at(-1), "语音通道路由");
+  await app.cmd("voice-say", plain("语音消息 ID 路由"));
+  const voice = await nextTurnEnd(app, channel);
+  assert.equal(voice.assistantEvents.at(-1), "语音消息 ID 路由");
+  assert.equal((await app.sent()).length, baseline);
+});
+
+test("im_send 失败后只写正文时补提醒，保留失败工具文字", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot();
+  await env.pair(app);
+  const before = await app.stats();
+  const baseline = (await app.sent()).length;
+  await app.cmd("web-say", plan(send({ text: " " }), { final: "工具失败后直接写正文" }));
+  const after = await remindedTurns(app, before);
+  assert.equal(after.turnEnds.at(-1)?.code, "EMPTY_RESPONSE");
+  assert.deepEqual(after.toolResults.slice(before.toolResults.length), [toolResult("失败：正文不能为空", true)]);
+  assert.equal((await app.sent()).length, baseline);
+});
+
+test("im_send 结果不明也返回结束提示，正文不会触发补发提醒", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot({ nonIdempotent: true });
+  await env.pair(app);
+  const before = await app.stats();
+  const baseline = (await app.sent()).length;
+  await app.cmd("fail-next", "timeout");
+  await app.cmd("say", plan(send({ text: "可能已经送达" }), { final: "只用于验证不重复提醒" }));
+  const after = await nextTurnEnd(app, before);
+  assert.deepEqual(after.toolResults.slice(before.toolResults.length), [imResult("发送结果不明，别重发")]);
+  assert.equal((await app.sent()).length, baseline);
+});
+
+test("im_send 同批与跨步依次发送，群聊每条引用来信", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot();
+  await env.pair(app);
+  const before = await app.stats();
+  const input = plan(send({ text: "  第一句  " }, { text: "第二句" }), send({ text: "第三句" }), { final: "网页收尾" });
+  const id = await app.cmd<string>("say-in", { text: input, conversation: "multi-group", group: true });
+  const after = await nextTurnEnd(app, before);
+  const messages = (await app.sent()).map(item => item.message).filter(m => m.conversation === "multi-group");
+  assert.deepEqual(messages.map(m => [m.text, m.replyTo, m.partial]),
+    ["第一句", "第二句", "第三句"].map(text => [text, id.split(":").at(-1), undefined]));
+  assert.equal(new Set(messages.map(m => m.key)).size, 3);
+  assert.deepEqual(after.toolResults.slice(before.toolResults.length), Array(3).fill(imResult("已送达（feishu）")));
+  assert.equal(after.assistantEvents.at(-1), "网页收尾");
+});
+
+test("同轮两条 IM 来信回复最后一条，typing 随会话起止", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot();
+  await env.pair(app);
+  await app.cmd("agentmsg", true);
+  const before = await app.stats();
+  const first = plain("网页的首段");
+  const gate = env.fake.holdReply(first);
+  for (const [text, conversation] of [[first, "alpha"], [plan(send({ text: "回给最后一条 IM" })), "beta"]]) {
+    const id = await app.cmd<string>("say-in", { text, conversation, group: true });
+    await app.wait(async () => (await app.stats()).received.some(m => m.id === id), "通道消息尚未存到入站记录");
+    await app.cmd("explicit-say", { text, id, channel: "feishu", conversation });
+    if (conversation === "alpha") {
+      await gate.requested;
+      await app.wait(async () => (await app.stats()).typings.filter(item => item === "alpha").length === 2, "没有持续显示正在输入");
+    }
+  }
+  gate.release();
+  const after = await nextTurnEnd(app, before);
+  const reply = (await app.find("回给最后一条 IM")).message;
+  assert.equal(reply.conversation, "beta");
+  assert.equal(reply.replyTo, after.received.at(-1)?.id.split(":").at(-1));
+  assert.deepEqual(after.typings.slice(before.typings.length), ["alpha", "alpha", "beta"]);
+  await delay(5100);
+  assert.deepEqual((await app.stats()).typings, after.typings);
+});
+
+test("网页轮默认只显示在网页，指定通道或会话才发 IM", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot();
+  await env.pair(app);
+  const paired = await app.stats();
+  await app.cmd("say-in", { conversation: "web-target", group: true, text: reasoningOnly });
+  const before = await nextTurnEnd(app, paired);
+  const baseline = (await app.sent()).length;
+  await app.cmd("web-say", plan(send({ text: "网页气泡" })));
+  const web = await nextTurnEnd(app, before);
+  assert.deepEqual(web.toolResults.slice(before.toolResults.length), [imResult("已显示在网页")]);
+  assert.equal((await app.sent()).length, baseline);
+
+  await app.cmd("web-say", plan(send({ text: "发到飞书私聊", to: "feishu" }, { text: "发到飞书群", to: "feishu:web-target" })));
+  const sent = await nextTurnEnd(app, web);
+  assert.deepEqual(sent.toolResults.slice(web.toolResults.length), Array(2).fill(imResult("已送达（feishu）")));
+  assert.deepEqual((await app.sent()).slice(baseline).map(({ message }) => [message.text, message.conversation, message.replyTo]), [
+    ["发到飞书私聊", "dm", undefined], ["发到飞书群", "web-target", undefined],
+  ]);
+  const store = new Store(join(env.dataDir, "pa-imgateway", "gateway"));
+  t.after(() => store.close());
+  assert.equal(store.get("SELECT 1 FROM outbox WHERE json_extract(payload,'$.text')=?", "网页气泡"), undefined);
+});
+
+test("同轮网页和 IM 插话按最后一条用户消息路由，失败提示仍回原 IM", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot();
+  await env.pair(app);
+  await app.cmd("agentmsg", "steer");
+  const before = await app.stats();
+  const webFirst = plain("网页先来");
+  const webGate = env.fake.holdReply(webFirst);
+  await app.cmd("web-say", webFirst);
+  await webGate.requested;
+  const group = { conversation: "steer-group", group: true };
+  const imId = await app.cmd<string>("say-in", { ...group, text: plan(send({ text: "回复 IM 插话" })) });
+  await app.wait(async () => (await app.stats()).received.some(m => m.id === imId), "IM 插话还没进总线");
+  webGate.release();
+  const im = await nextTurnEnd(app, before);
+  assert.deepEqual(im.toolResults.slice(before.toolResults.length), [imResult("已送达（feishu）")]);
+  const { message } = await app.find("回复 IM 插话");
+  assert.deepEqual([message.conversation, message.replyTo], [group.conversation, imId.split(":").at(-1)]);
+
+  await app.cmd("agentmsg", false);
+  const baseline = (await app.sent()).length;
+  for (const [index, input] of [plan(send({ text: "回复网页插话" })), plain("")].entries()) {
+    const previous = await app.stats();
+    const imFirst = plain(`IM 先来 ${index}`);
+    const imGate = env.fake.holdReply(imFirst);
+    const firstId = await app.cmd<string>("say-in", { ...group, text: imFirst });
+    await imGate.requested;
+    await app.cmd("web-steer", input);
+    imGate.release();
+    const after = await nextTurnEnd(app, previous);
+    if (index === 0) {
+      assert.deepEqual(after.toolResults.slice(previous.toolResults.length), [imResult("已显示在网页")]);
+      assert.equal((await app.sent()).length, baseline);
+    } else {
+      assert.equal(after.turnEnds.at(-1)?.code, "EMPTY_RESPONSE");
+      const failure = (await app.find("刚才出了点岔子")).message;
+      assert.deepEqual([failure.conversation, failure.replyTo], [group.conversation, firstId.split(":").at(-1)]);
+    }
+  }
+});
+
+test("子 agent 看不到也无法执行 im_send，完成通知唤醒主 PA 到私聊发送", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot();
+  await env.pair(app);
+  const before = await app.stats();
+  const baseline = (await app.sent()).length;
+  await app.cmd("say", "启动后台任务");
+  const launched = await nextTurnEnd(app, before);
+  assert.equal(launched.turnEnds.at(-1)?.kind, "completed");
+  assert.equal(launched.assistantEvents.at(-1), "");
+  assert.equal((await app.sent()).length, baseline);
+  env.fake.replyToReminder(send({ text: "后台任务结果已核对" }));
+  env.fake.finishChild.resolve();
+  const after = await remindedTurns(app, launched);
+  assert.deepEqual(after.reminders.at(-1), { text: reminderText });
+  assert.equal(after.assistantEvents[launched.assistantEvents.length], "后台任务结果已核对");
+  assert(env.fake.childTools.length > 0);
+  assert(env.fake.childTools.every(tools => !tools.includes("im_send")));
+  assert.deepEqual((await app.sent()).slice(baseline).map(({ message }) => [message.conversation, message.text]),
+    [["dm", "后台任务结果已核对"]]);
+});
+
+test("im_send 显式通道和会话省略引用，校验目标、正文和本机文件", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot();
+  await env.pair(app);
+  const paired = await app.stats();
+  await app.cmd("say-in", { text: reasoningOnly, conversation: "destination", group: true });
+  const before = await nextTurnEnd(app, paired);
+  const workspace = join(env.dataDir, "workspace");
+  await Promise.all(["image.PNG", "voice.mp3", "notes.txt"].map(file => writeFile(join(workspace, file), "fixture")));
+  const baseline = (await app.sent()).length;
+  const input = plan(send(
+    { text: "通道私聊", to: "feishu" },
+    { text: "指定会话", to: "destination" },
+    { text: "带通道的会话", to: "feishu:destination" },
+    { text: "错误目标不可发", to: "unknown-room" },
+    { text: " \t " },
+    { text: "合法文件", files: ["image.PNG", "voice.mp3", join(workspace, "notes.txt")] },
+    { text: "缺文件不可发", files: ["notes.txt", "missing.bin"] },
+    { text: "目录不可发", files: ["."] },
+  ));
+  const id = await app.cmd<string>("say-in", { text: input, conversation: "origin", group: true });
+  const after = await nextTurnEnd(app, before);
+  const messages = (await app.sent()).slice(baseline).map(item => item.message);
+  assert.deepEqual(messages.map(m => [m.text, m.conversation, m.replyTo]), [
+    ["通道私聊", "dm", undefined], ["指定会话", "destination", undefined], ["带通道的会话", "destination", undefined],
+    ["合法文件", "origin", id.split(":").at(-1)],
+  ]);
+  assert.deepEqual(messages.at(-1)?.attachments?.map(a => [a.name, a.kind, a.mime]), [
+    ["image.PNG", "image", "image/png"], ["voice.mp3", "file", "audio/mpeg"], ["notes.txt", "file", "text/plain"],
+  ]);
+  const results = after.toolResults.slice(before.toolResults.length);
+  assert.deepEqual(results.map(result => result.isError), [false, false, false, true, true, false, true, true]);
+  assert.match(results[3].text, /找不到目标 unknown-room.*可用通道 feishu.*feishu:destination/);
+  assert.deepEqual(results[4], toolResult("失败：正文不能为空", true));
+  assert.match(results[6].text, /missing\.bin 不存在或不是普通文件/);
+  assert.match(results[7].text, /不是普通文件/);
+  assert.match(await env.cliRun("unbind", "feishu", "bot", "owner"), /解除绑定/);
+  await app.cmd("explicit-say", { id, channel: "feishu", conversation: "origin",
+    text: plan(send({ text: "未绑定显示网页" }, { text: "未绑定不能发送", to: "feishu" })) });
+  assert.deepEqual((await nextTurnEnd(app, after)).toolResults.slice(after.toolResults.length), [
+    imResult("已显示在网页"), toolResult("失败：还没有绑定任何通道", true),
+  ]);
+  assert.equal((await app.sent()).length, baseline + 4);
+  const store = new Store(join(env.dataDir, "pa-imgateway", "gateway"));
+  t.after(() => store.close());
+  assert.equal(store.get("SELECT 1 FROM outbox WHERE json_extract(payload,'$.text') IN (?,?)", "未绑定显示网页", "未绑定不能发送"), undefined);
+});
+
+test("im_send 仅将 JPEG、PNG、GIF、WebP 发成图片，MP3 和 SVG 发成文件", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot();
+  await env.pair(app);
+  const files = ["a.jpg", "b.png", "c.gif", "d.webp", "e.mp3", "f.svg"];
+  await Promise.all(files.map(file => writeFile(join(env.dataDir, "workspace", file), "fixture")));
+  await app.cmd("say", plan(send({ text: "检查附件类型", files })));
+  const { attachments } = (await app.find("检查附件类型")).message;
+  assert.deepEqual(attachments?.map(({ name, kind, mime }) => [name, kind, mime]), [
+    ["a.jpg", "image", "image/jpeg"], ["b.png", "image", "image/png"], ["c.gif", "image", "image/gif"],
+    ["d.webp", "image", "image/webp"], ["e.mp3", "file", "audio/mpeg"], ["f.svg", "file", "image/svg+xml"],
+  ]);
+});
+
+test("无总线时 im_send 的选项作为主会话来信，回复引用原按钮消息", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot();
+  await env.pair(app);
+  const before = await app.stats();
+  await app.cmd("say-in", { text: plan(send({ text: "任选其一", options: ["确认", "稍后"], topic: "choice" })),
+    conversation: "options-group", group: true });
+  const asked = await nextTurnEnd(app, before);
+  const card = await app.find("任选其一");
+  assert.equal(card.message.topic, "choice");
+  assert.deepEqual(card.message.buttons?.map(button => button.label), ["确认", "稍后"]);
+  await app.cmd("click", { id: card.messageId, button: card.message.buttons![0].id });
+  await nextTurnEnd(app, asked);
+  const reply = (await app.find("收到 [点了按钮] 确认")).message;
+  assert.equal(reply.conversation, "options-group");
+  assert.equal(reply.replyTo, card.messageId);
+});
+
+test("im_send 使用总线返回的 key、按钮、话题，按同 key 去重并透传错误", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot();
+  await env.pair(app);
+  await app.cmd("agentmsg", "im-send");
+  const before = await app.stats();
+  const baseline = (await app.sent()).length;
+  const input = plan(send(
+    { text: "请记录", topic: "输入话题", options: ["输入按钮"] }, { text: "再送同键" }, { text: "总线先记过" },
+    { text: "总线拒绝" }, { text: "总线抛错" }, { text: "文件校验先于总线", files: ["missing.bin"] },
+  ));
+  const id = await app.cmd<string>("say-in", { text: input, conversation: "bus-group", group: true });
+  const after = await nextTurnEnd(app, before);
+  assert.deepEqual(after.imCalls, [
+    { session: "pa-main", text: "请记录", topic: "输入话题", options: ["输入按钮"] },
+    ...["再送同键", "总线先记过", "总线拒绝", "总线抛错"].map(text => ({ session: "pa-main", text })),
+  ]);
+  const messages = (await app.sent()).slice(baseline).map(item => item.message);
+  assert.deepEqual(messages.map(m => [m.key, m.text, m.topic, m.conversation, m.replyTo]), [
+    ["bus:record", "请记录", "bus-topic", "bus-group", id.split(":").at(-1)],
+    ["bus:preexisting", "总线先记过", undefined, "bus-group", id.split(":").at(-1)],
+  ]);
+  assert.deepEqual(messages[0].buttons?.map(button => button.label), ["总线确认"]);
+  assert.deepEqual(after.toolResults.slice(before.toolResults.length), [
+    ...Array(3).fill(imResult("已送达（feishu）")), toolResult("话题已关闭", true),
+    toolResult("失败：无法记录或发送 IM 消息", true), toolResult("失败：missing.bin 不存在或不是普通文件", true),
+  ]);
+});
+
+test("网页回复校验附件并向总线登记一次，重启也不投递 IM", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot();
+  const id = await env.pair(app);
+  await app.cmd("agentmsg", "im-send");
+  const before = await app.stats();
+  const baseline = (await app.sent()).length;
+  await writeFile(join(env.dataDir, "workspace", "web-notes.txt"), "fixture");
+  await app.cmd("web-say", plan(send({ text: "只记网页回复", options: ["确认"], topic: "网页话题", files: ["web-notes.txt"] })));
+  const web = await nextTurnEnd(app, before);
+  assert.deepEqual(web.toolResults.slice(before.toolResults.length), [imResult("已显示在网页")]);
+  assert.deepEqual(web.imCalls, [{ session: "pa-main", text: "只记网页回复", options: ["确认"], topic: "网页话题" }]);
+
+  await app.cmd("web-say", plan(send({ text: "缺文件不能登记", files: ["missing.bin"] }, { text: "总线拒绝" }, { text: "总线抛错" })));
+  const failed = await nextTurnEnd(app, web);
+  assert.deepEqual(failed.toolResults.slice(web.toolResults.length), [toolResult("失败：missing.bin 不存在或不是普通文件", true),
+    toolResult("话题已关闭", true), toolResult("失败：无法记录或发送 IM 消息", true)]);
+  assert.deepEqual(failed.imCalls.slice(web.imCalls.length).map(call => call.text), ["总线拒绝", "总线抛错"]);
+  assert.equal((await app.sent()).length, baseline);
+  const store = new Store(join(env.dataDir, "pa-imgateway", "gateway"));
+  t.after(() => store.close());
+  assert.equal(store.get("SELECT 1 FROM outbox WHERE key='bus:record'"), undefined);
+  assert.deepEqual(await app.stop(), [0, null]);
+
+  const restarted = await env.boot();
+  const initial = await restarted.stats();
+  await restarted.cmd("say", reasoningOnly);
+  const ready = await nextTurnEnd(restarted, initial);
+  assert.deepEqual(await restarted.sent(), []);
+  await restarted.cmd("agentmsg", "im-send");
+  assert.match(await env.cliRun("unbind", "feishu", "bot", "owner"), /解除绑定/);
+  await restarted.cmd("explicit-say", { id, channel: "feishu", conversation: "dm", text: plan(send({ text: "未绑定仍登记" })) });
+  const unbound = await nextTurnEnd(restarted, ready);
+  assert.deepEqual(unbound.toolResults.slice(ready.toolResults.length), [imResult("已显示在网页")]);
+  assert.deepEqual(unbound.imCalls, [{ session: "pa-main", text: "未绑定仍登记" }]);
+  assert.equal(store.get("SELECT 1 FROM outbox WHERE key='bus:record'"), undefined);
+  assert.deepEqual(await restarted.sent(), []);
+});
+
+test("EMPTY_RESPONSE 由最后一个成功工具决定是否提示原群，失败工具不改变状态", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot();
+  await env.pair(app);
+  const acknowledged = send({ text: "我去查" });
+  const rejected = send({ text: " " });
+  const delivered = imResult("已送达（feishu）");
+  const invalid = toolResult("失败：正文不能为空", true);
+  const cases: { steps: Step[]; results: Stats["toolResults"]; notice: boolean }[] = [
+    { steps: [acknowledged], results: [delivered], notice: false },
+    { steps: [acknowledged, { checkFails: false }], results: [delivered, toolResult("检查完成")], notice: true },
+    { steps: [rejected], results: [invalid], notice: true },
+    { steps: [acknowledged, { checkFails: true }], results: [delivered, toolResult("检查失败", true)], notice: false },
+    { steps: [acknowledged, rejected], results: [delivered, invalid], notice: false },
+  ];
+  for (const [index, { steps, results, notice }] of cases.entries()) {
+    const before = await app.stats();
+    const conversation = `failure-group-${index}`;
+    const id = await app.cmd<string>("say-in", { conversation, group: true, text: plan(...steps, { final: "" }) });
+    const after = await nextTurnEnd(app, before);
+    assert.equal(after.turnEnds.at(-1)?.code, "EMPTY_RESPONSE");
+    assert.deepEqual(after.toolResults.slice(before.toolResults.length), results);
+    const failureKey = `im-failure:pa-main:${after.turnEnds.at(-1)!.turn}`;
+    if (notice) await app.wait(async () => (await app.sent()).some(item => item.message.key === failureKey), "原群没有收到失败提示");
+    const failures = (await app.sent()).filter(item => item.message.key === failureKey).map(({ message }) => [
+      message.conversation, message.replyTo, message.text,
+    ]);
+    assert.deepEqual(failures, notice ? [[conversation, id.split(":").at(-1), "刚才出了点岔子，没弄成。你再说一遍我重试？"]] : []);
+  }
+});
+
+test("im_send 断线时报告排队，重连与 SIGKILL 重启分别补发一次", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot();
+  await env.pair(app);
+  for (const text of ["重连时补发", "重启时补发"]) {
+    const before = await app.stats();
+    const input = plan(send({ text }));
+    const gate = env.fake.holdReply(input);
+    await app.cmd("say", input);
+    await gate.requested;
+    await app.cmd("disconnect");
+    gate.release();
+    const queued = await nextTurnEnd(app, before);
+    assert.deepEqual(queued.toolResults.at(-1), imResult("排队中，会自动补发，不用重发"));
+    assert(!(await app.sent()).some(item => item.message.text === text));
+    if (text === "重连时补发") {
+      await app.cmd("reconnect");
+      await app.find(text);
+      assert.equal((await app.sent()).filter(item => item.message.text === text).length, 1);
+    }
+  }
+  assert.deepEqual(await app.stop("SIGKILL"), [null, "SIGKILL"]);
+  const restarted = await env.boot();
+  await restarted.find("重启时补发");
+  assert.deepEqual((await restarted.sent()).map(item => item.message.text), ["重启时补发"]);
+  assert.deepEqual(await restarted.stop(), [0, null]);
+  const again = await env.boot();
+  const beforeAgain = await again.stats();
+  await again.cmd("say", reasoningOnly);
+  await nextTurnEnd(again, beforeAgain);
+  assert.deepEqual(await again.sent(), []);
+});
+
 test("paAgentmsg 晚绑定及替换、userMessage 和 recipient.deliver，不主动创建 agent", { timeout: 25_000 }, async t => {
   const env = await environment(t);
   const app = await env.boot();
@@ -247,7 +801,7 @@ test("paAgentmsg 晚绑定及替换、userMessage 和 recipient.deliver，不主
   await app.find("服务给你的消息");
   await app.cmd("agentmsg", true);
   const state = await app.stats();
-  assert.deepEqual(state.recipient, { id: "pa-imgateway", priority: 0, relayChannels: "all" });
+  assert.deepEqual(state.recipient, { id: "pa-imgateway", priority: 0 });
   assert.equal(state.registrations, 2);
   assert.equal(state.cancellations, 1);
   await app.cmd("agentmsg", false);
@@ -283,27 +837,8 @@ test("真 DSH 通过 paAgentmsg 原样 steer 按钮 ID，回原群聊，失败�
     (await app.stats()).turnEnds.find(end => end.kind === "error" && end.code === "EMPTY_RESPONSE"), "没收到真实 DSH 的失败轮次");
   const store = new Store(join(env.dataDir, "pa-imgateway", "gateway"));
   t.after(() => store.close());
-  assert(!store.get("SELECT 1 FROM outbox WHERE key=?", failed.key));
+  assert(!store.get("SELECT 1 FROM outbox WHERE key=?", `im-failure:pa-main:${failed.turn}`));
   assert(!(await app.sent()).some(item => item.message.text.includes("刚才出了点岔子")));
-  assert.deepEqual(await app.stop(), [0, null]);
-});
-
-test("仅识别 paMessage 来源，网页、旧格式和 voice 来源均不转发", { timeout: 25_000 }, async t => {
-  const env = await environment(t);
-  const app = await env.boot();
-  await env.pair(app);
-  await app.cmd("agentmsg", true);
-  const id = await app.cmd<string>("say", "从通道来");
-  await app.wait(async () => (await app.stats()).received.some(m => m.id === id), "没有待回复消息");
-  await app.cmd("web-say", "网页输入独有");
-  await app.wait(async () => (await app.stats()).assistantEvents.includes("收到 网页输入独有"), "网页轮未完成");
-  await app.cmd("legacy-say", id);
-  await app.wait(async () => (await app.stats()).assistantEvents.includes("收到 旧来源格式"), "旧来源轮未完成");
-  await app.cmd("explicit-say", { text: "音频通道独有", id, channel: "voice", conversation: "dm" });
-  await app.wait(async () => (await app.stats()).assistantEvents.includes("收到 音频通道独有"), "voice 轮未完成");
-  await app.cmd("explicit-say", { text: "明确通道来源", id, channel: "feishu", conversation: "dm" });
-  await app.find("收到 明确通道来源");
-  assert(!(await app.sent()).some(item => /网页输入独有|旧来源格式|音频通道独有/.test(item.message.text)));
   assert.deepEqual(await app.stop(), [0, null]);
 });
 
@@ -399,26 +934,6 @@ test("真实 loader 完成前不投递，晚装入的 paAgentmsg 接住启动入
   assert.deepEqual(await app.stop(), [0, null]);
 });
 
-test("同一真 DSH 轮 steer 到另一会话，完整前段和最终段各归原会话", { timeout: 25_000 }, async t => {
-  const env = await environment(t);
-  const app = await env.boot();
-  await env.pair(app);
-  const before = (await app.stats()).turns;
-  await app.cmd("agentmsg", true);
-  const first = await app.cmd<string>("say-in", { text: "steer-first", conversation: "alpha" });
-  await app.wait(async () => (await app.stats()).received.some(m => m.id === first), "第一条未进入服务");
-  await app.cmd("explicit-say", { text: "steer-first", id: first, channel: "feishu", conversation: "alpha" });
-  await app.wait(async () => env.fake.requests.some(messages => messages.some(m => m.content === "steer-first")), "第一步尚未向模型请求");
-  const second = await app.cmd<string>("say-in", { text: "steer-second", conversation: "beta" });
-  await app.wait(async () => (await app.stats()).received.some(m => m.id === second), "第二条未进入服务");
-  await app.cmd("explicit-say", { text: "steer-second", id: second, channel: "feishu", conversation: "beta" });
-  env.fake.firstSteer.resolve();
-  assert.equal((await app.find("收到 steer-first")).message.conversation, "alpha");
-  assert.equal((await app.find("收到 steer-second")).message.conversation, "beta");
-  assert.equal((await app.stats()).turns, before + 1);
-  assert.deepEqual(await app.stop(), [0, null]);
-});
-
 test("重启后查真实 DSH 持久日志，已进入会话的 main 记录不改发，未进入的交给新服务", { timeout: 30_000 }, async t => {
   const env = await environment(t);
   const before = await env.boot();
@@ -456,5 +971,9 @@ test("DSH 主动消息保留正文，确定性失败在 CLI 可查且可以手�
   assert.match(await env.cliRun("retry", rejected.key), /已安排重试/);
   await app.find(rejected.text);
   assert(!((await env.cliRun("queue")).includes(rejected.key)));
+  const before = await app.stats();
+  await app.cmd("fail-next", "unsupported");
+  await app.cmd("say", plan(send({ text: "通道拒绝的工具消息" })));
+  assert.deepEqual((await nextTurnEnd(app, before)).toolResults.at(-1), toolResult("失败：通道不支持这条消息", true));
   assert.deepEqual(await app.stop(), [0, null]);
 });

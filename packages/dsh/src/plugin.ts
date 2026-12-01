@@ -8,8 +8,8 @@ import type { ImageBlock } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { createChannelHost, toContentParts, type Attachment, type PaAgentmsg, type PaImGateway, type Transcriber } from "@pa-imgateway/core";
 import { installApproval } from "./approval.ts";
+import { installImSend } from "./im-send.ts";
 import { mainSession } from "./main.ts";
-import { installRelay } from "./relay.ts";
 import { configSchema, paDataDir, type Config as Settings } from "./settings.ts";
 
 declare module "@deepseek-ai/cordis" {
@@ -21,7 +21,7 @@ declare module "@deepseek-ai/cordis" {
 }
 
 export const name = "pa-imgateway";
-export const inject = ["agents", "sessions", "agentDefaultModel"];
+export const inject = ["agents", "sessions", "agentDefaultModel", "tools", "workingDirectory"];
 export const Config = configSchema;
 
 export function apply(ctx: Context, config: Settings) {
@@ -75,7 +75,7 @@ export function apply(ctx: Context, config: Settings) {
   };
   ctx.on("internal/service", (key) => { if (key === "paAgentmsg") refreshRecipient(); });
   refreshRecipient();
-  installRelay(ctx, sessionId, host, config.relay ?? {});
+  installImSend(ctx, sessionId, host);
   void Promise.resolve().then(() => ctx.get("loader")?.await()).then(() => {
     if (shutdown.signal.aborted) return;
     loaded = true;
