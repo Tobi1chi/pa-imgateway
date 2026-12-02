@@ -82,6 +82,8 @@ CLI 和插件共用 `$PA_DATA_DIR/pa-imgateway/gateway/gateway.sqlite`。未设�
 
 `delivery.channelOrder` 可以指定通道优先级，`delivery.target` 可以改成通道 ID 到会话 ID 的映射。`topics` 可选 `quote`、`thread`、`off`。`group` 可选 `mention-only`、`all`、`off`。
 
+网页「打扰和审批」实时写入 `approval.rules`。`externalMail`、`submitForm`、`browserLogin` 默认开启，`deleteFile` 默认关闭。删除文件开关适用于 DSH `bash` 和 `pwsh` 中常用的直接删除命令。付款固定要求用户处理。
+
 网关通过 `source.paMessage` 或 `pa-agentmsg` 来源的 `replyTo` 识别 IM 来信。按钮的入站 ID 带 `action:` 前缀，引用会指向按钮所在消息。IM 来信那轮出错时，网关最多发一次失败提示。遇到 `EMPTY_RESPONSE` 时，如果本轮最后一条 IM 来信之后最后一个成功的工具是 `im_send`，网关跳过提示。交给 `paAgentmsg` 的来信由它负责失败提示。
 
 出站按通道、账号和会话排队。各队列并行。幂等通道的 `unknown` 或短时限速会安排原路同 key 重试，在这期间，后面的普通消息留在原队列，`deliver()` 返回 `queued`。前一条退出重试等待后立即调度后续消息。等待上限 `delivery.orderHoldMs` 默认 30 秒，从首次失败起算，重启后继续沿用。设为 `0` 可关闭重试等待带来的顺序限制。到上限时，后续消息可以先发，前一条仍按原计划重试。长回复的后段保留整段的顺序。
