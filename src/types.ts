@@ -1,6 +1,6 @@
 export interface PaImGateway { register(a: ChannelAdapter): () => void; }
 export interface ChannelAdapter {
-  id: "feishu" | "weixin" | "telegram" | "wecom";
+  id: string;
   capabilities: {
     markdown: boolean; buttons: boolean; edit: boolean; typing: boolean; threads: boolean;
     inbound: Array<"text" | "image" | "voice" | "file">;
