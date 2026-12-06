@@ -7,7 +7,7 @@ export interface PaImGateway<Image = { type: "image" }> {
 }
 
 export interface ChannelAdapter {
-  id: "feishu" | "weixin" | "telegram" | "wecom";
+  id: string;
   capabilities: {
     markdown: boolean;
     buttons: boolean;
