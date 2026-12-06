@@ -82,7 +82,7 @@ CLI 和插件共用 `$PA_DATA_DIR/pa-imgateway/gateway/gateway.sqlite`。未设�
 
 `delivery.channelOrder` 可以指定通道优先级，`delivery.target` 可以改成通道 ID 到会话 ID 的映射。`topics` 可选 `quote`、`thread`、`off`。`group` 可选 `mention-only`、`all`、`off`。
 
-网页「打扰和审批」实时写入 `approval.rules`。`externalMail`、`submitForm`、`browserLogin` 默认开启，`deleteFile` 默认关闭。删除文件开关适用于 DSH `bash` 和 `pwsh` 中常用的直接删除命令。付款固定要求用户处理。
+网关只负责把审批送到用户面前并收回答复。哪些动作要先问用户由 pa-policy 的 `approval` 开关决定。
 
 网关通过 `source.paMessage` 或 `pa-agentmsg` 来源的 `replyTo` 识别 IM 来信。按钮的入站 ID 带 `action:` 前缀，引用会指向按钮所在消息。IM 来信那轮出错时，网关最多发一次失败提示。遇到 `EMPTY_RESPONSE` 时，如果本轮最后一条 IM 来信之后最后一个成功的工具是 `im_send`，网关跳过提示。交给 `paAgentmsg` 的来信由它负责失败提示。
 
