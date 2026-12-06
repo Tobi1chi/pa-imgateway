@@ -21,6 +21,8 @@ function recoverLegacyDrafts(store: Store, now: number) {
   }
 }
 
+const VALID_CHANNEL_ID = /^[a-z0-9][a-z0-9_-]*$/;
+
 export function createChannelHost(opts: ChannelHostOptions): ChannelHost {
   const now = opts.now ?? Date.now;
   const log = opts.log ?? (() => {});
@@ -121,6 +123,7 @@ export function createChannelHost(opts: ChannelHostOptions): ChannelHost {
     register(adapter) {
       if (shutdown.signal.aborted) throw new Error("通道网关已停止");
       const id = adapter.id;
+      if (!VALID_CHANNEL_ID.test(id)) throw new Error(`通道 ID 无效：${id}`);
       if (adapters.has(id)) throw new Error(`通道 ${id} 已注册`);
       unavailable.delete(id);
       const entry: ActiveAdapter = { adapter, state: "starting" };
@@ -162,6 +165,7 @@ export function createChannelHost(opts: ChannelHostOptions): ChannelHost {
       };
     },
     unavailable(id, detail) {
+      if (!VALID_CHANNEL_ID.test(id)) throw new Error(`通道 ID 无效：${id}`);
       if (shutdown.signal.aborted || adapters.has(id)) return () => {};
       const owner = Symbol(id);
       unavailable.set(id, owner);

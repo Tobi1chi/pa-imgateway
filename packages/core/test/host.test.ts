@@ -1523,3 +1523,18 @@ test("compact 隐去工具名，文字应答的结果卡沿用标题，超时短
   assert.match(notice, /没回，我就先不做了/);
   assert.equal(notice.split(title).length, 2);
 });
+
+test("支持注册任意合法自定义通道 ID，并拒绝非法 ID", async t => {
+  const { host, channel, bind } = await setup(t);
+  const { platform, adapter } = channel("slack-bot_1");
+  await bind(platform);
+  const res = await host.deliver({ key: "custom-channel-1", text: "你好 Slack", urgent: false, preferChannel: "slack-bot_1" });
+  assert.equal(res.delivered, true);
+  assert.equal(res.channel, "slack-bot_1");
+  assert.equal(platform.sent().at(-1)?.message.text, "你好 Slack");
+  assert.throws(() => host.register({
+    id: "Bad:Id", capabilities: adapter.capabilities,
+    start: async () => {}, stop: async () => {}, send: async () => ({ ok: true, messageIds: ["1"] }),
+  }), /通道 ID 无效/);
+  assert.throws(() => host.unavailable("", "缺配置"), /通道 ID 无效/);
+});
