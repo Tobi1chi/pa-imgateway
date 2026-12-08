@@ -1,0 +1,35 @@
+{
+  "name": "@pa-imgateway/app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "pa-mobile phone app channel adapter for the PA IM gateway (WebSocket over the DSH web server).",
+  "license": "MIT",
+  "engines": { "node": ">=24.9.0", "dsh": ">=0.2.2-rc.5 <0.3.0" },
+  "main": "./src/dsh/plugin.ts",
+  "exports": { ".": "./src/dsh/plugin.ts", "./core": "./src/core/index.ts" },
+  "bin": { "pa-app-pair": "./bin/pa-app-pair.ts" },
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc -p .",
+    "doctor": "node bin/doctor.ts",
+    "pair": "node bin/pa-app-pair.ts"
+  },
+  "dependencies": {
+    "qrcode-terminal": "^0.12.0",
+    "ws": "^8.19.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0",
+    "@deepseek-ai/schemastery": "~3.19.0"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0",
+    "@deepseek-ai/schemastery": "~3.19.0",
+    "@types/node": "^24.0.0",
+    "@types/qrcode-terminal": "^0.12.2",
+    "@types/ws": "^8.18.0",
+    "typescript": "^5.9.0"
+  }
+}
