@@ -89,11 +89,23 @@ export interface OutboundMessage {
   topic?: string;
   inThread?: boolean;
   partial?: boolean;
+  incomingCall?: { expiresAt: number; tone?: "urgent" | "gentle"; opener?: string; questions?: string[] };
   presentation?: {
     kind: "reply" | "notice" | "approval";
     title?: string;
     tone?: "neutral" | "info" | "success" | "warning" | "danger";
   };
+}
+
+export interface CallOffer {
+  tone?: "urgent" | "gentle";
+  opener?: string;
+  questions?: string[];
+  key: string;
+  text: string;
+  expiresAt: number;
+  accept(): string | undefined;
+  decline(): void;
 }
 
 export type SendResult =
@@ -169,4 +181,5 @@ export interface AppAdapterOptions {
   binder?: Binder;
   logger?: Logger;
   now?: () => number;
+  startVoiceCall?(): string | undefined;
 }

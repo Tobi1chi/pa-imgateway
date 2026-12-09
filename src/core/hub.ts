@@ -9,7 +9,7 @@ import {
 } from "./frames.ts";
 import { hashToken } from "./pairing.ts";
 import type { Store } from "./store.ts";
-import type { Attachment, ChannelSink, ChannelState, Device, Logger, OutboundMessage, SendResult, Settings } from "./types.ts";
+import type { Attachment, CallOffer, ChannelSink, ChannelState, Device, Logger, OutboundMessage, SendResult, Settings } from "./types.ts";
 
 export const CLOSE = { badFrame: 4400, unauthorized: 4401, replaced: 4409, version: 4426, goingAway: 1001 } as const;
 export const MAX_TEXT_LENGTH = 16_000;
@@ -46,6 +46,7 @@ export class Hub {
   private readonly live = new Map<string, Connection>();
   private readonly waiters = new Map<string, Set<Waiter>>();
   private readonly inflight = new Map<string, Promise<SendResult>>();
+  private call?: { device: string; offer: CallOffer; answered: boolean };
   private readonly typingTimers = new Map<string, NodeJS.Timeout>();
   private readonly timer: NodeJS.Timeout;
   private sink?: ChannelSink;
@@ -283,6 +284,34 @@ export class Hub {
   }
 
   // adapter.send()
+
+  async ring(offer: CallOffer): Promise<boolean> {
+    if (this.stopped || (this.call && !this.call.answered && this.call.offer.expiresAt > this.now())) return false;
+    const target = [...this.live.values()].filter(connection => connection.ready)
+      .sort((a, b) => b.lastIn - a.lastIn)[0];
+    if (!target) return false;
+    const call = { device: target.device.id, offer, answered: false };
+    this.call = call;
+    const result = await this.send({
+      key: offer.key, conversation: call.device, text: offer.text,
+      incomingCall: { expiresAt: offer.expiresAt, tone: offer.tone, opener: offer.opener, questions: offer.questions },
+    });
+    if (!result.ok && this.call === call) this.call = undefined;
+    return result.ok;
+  }
+
+  respondToCall(device: string, key: string, answer: boolean): string | boolean {
+    const call = this.call;
+    if (!call || call.device !== device || call.offer.key !== key || call.offer.expiresAt <= this.now()) return false;
+    if (answer) {
+      const url = call.offer.accept();
+      if (url) call.answered = true;
+      return url ?? false;
+    }
+    this.call = undefined;
+    call.offer.decline();
+    return true;
+  }
 
   send(m: OutboundMessage): Promise<SendResult> {
     if (this.stopped) return Promise.resolve(network("手机通道已停止。"));

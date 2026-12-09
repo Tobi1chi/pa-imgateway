@@ -8,7 +8,7 @@ import { hashToken, newToken, normalizeCode } from "./pairing.ts";
 import type { Store } from "./store.ts";
 import type { Binder, Device, Logger, Settings, WebRoute } from "./types.ts";
 
-export const PATHS = { ws: "/pa-app/ws", pair: "/pa-app/pair", files: "/pa-app/files", avatar: "/pa-app/avatar" } as const;
+export const PATHS = { ws: "/pa-app/ws", pair: "/pa-app/pair", files: "/pa-app/files", avatar: "/pa-app/avatar", call: "/pa-app/call" } as const;
 const MAX_JSON = 16 * 1024;
 const FILE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -52,6 +52,8 @@ export interface HttpOptions {
   now: () => number;
   /** Called after a device (re)pairs, so a connection holding the replaced token is closed. */
   paired(device: Device): void;
+  respondToCall?(device: string, key: string, answer: boolean): string | boolean;
+  startVoiceCall?(): string | undefined;
 }
 
 /** Throttles wrong pairing codes: ten misses a minute, then 429 until the window passes. */
@@ -180,5 +182,21 @@ export function httpRoutes(options: HttpOptions): WebRoute[] {
     }),
   };
 
-  return [pair, fileRoute, avatar];
+  const call: WebRoute = {
+    kind: "exact", path: PATHS.call,
+    handler: guard(async (req, res) => {
+      if (!method(req, res, "POST")) return;
+      const device = authenticate(req, res);
+      if (!device) return;
+      const body = await readJson(req) as { key?: unknown; answer?: unknown; start?: unknown } | null;
+      if (body?.start === true) {
+        const url = options.startVoiceCall?.();
+        return url ? json(res, 200, { url }) : json(res, 409, { error: "call-unavailable" });
+      }
+      if (typeof body?.key !== "string" || typeof body.answer !== "boolean") return json(res, 400, { error: "bad-request" });
+      const result = options.respondToCall?.(device.id, body.key, body.answer);
+      return result ? json(res, 200, typeof result === "string" ? { url: result } : {}) : json(res, 410, { error: "call-unavailable" });
+    }),
+  };
+  return [pair, fileRoute, avatar, call];
 }

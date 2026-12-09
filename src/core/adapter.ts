@@ -3,12 +3,13 @@ import { FileStore } from "./files.ts";
 import { agentInfo, httpRoutes, PATHS } from "./http.ts";
 import { Hub, MAX_TEXT_LENGTH } from "./hub.ts";
 import { Store } from "./store.ts";
-import type { AppAdapterOptions, ChannelAdapter, ChannelSink, SendResult } from "./types.ts";
+import type { AppAdapterOptions, CallOffer, ChannelAdapter, ChannelSink, SendResult } from "./types.ts";
 
 export interface AppAdapter extends ChannelAdapter {
   id: typeof CHANNEL;
   /** Removes a device: token, frame log, files and gateway binding. Its live connection closes with 4401. */
   revoke(deviceId: string): Promise<boolean>;
+  ring(offer: CallOffer): Promise<boolean>;
 }
 
 export function createAppAdapter(options: AppAdapterOptions): AppAdapter {
@@ -51,6 +52,8 @@ export function createAppAdapter(options: AppAdapterOptions): AppAdapter {
           for (const route of httpRoutes({
             store, files, settings, avatarPath, binder: options.binder, logger, now,
             paired: device => { live.revalidate(device.id); live.report(); },
+            respondToCall: (device, key, answer) => live.respondToCall(device, key, answer),
+            startVoiceCall: options.startVoiceCall,
           })) disposers.push(options.webServer.register(route));
           disposers.push(options.webServer.registerUpgrade({ path: PATHS.ws, handler: (req, socket, head) => live.upgrade(req, socket, head) }));
           prune();
@@ -83,6 +86,9 @@ export function createAppAdapter(options: AppAdapterOptions): AppAdapter {
       async typing(conversation: string) {
         if (!stopping) hub?.typing(conversation);
       },
+      ring(offer: CallOffer) {
+        return hub && !stopping ? hub.ring(offer) : Promise.resolve(false);
+      },
       async revoke(deviceId: string) {
         if (!store || !hub || !files || stopping) return false;
         const { removed, files: paths } = store.removeDevice(deviceId);
@@ -100,8 +106,8 @@ export function createAppAdapter(options: AppAdapterOptions): AppAdapter {
     id: CHANNEL,
     capabilities: {
       markdown: true, buttons: true, edit: false, typing: true, threads: false,
-      inbound: ["text", "image", "file"],
-      outbound: ["text", "image", "file"],
+      inbound: ["text", "image", "voice", "file"],
+      outbound: ["text", "image", "voice", "file"],
       maxTextLength: MAX_TEXT_LENGTH,
       proactive: { mode: "always" },
       idempotentSend: true,
@@ -118,5 +124,6 @@ export function createAppAdapter(options: AppAdapterOptions): AppAdapter {
     send: message => session.send(message),
     typing: conversation => session.typing(conversation),
     revoke: deviceId => session.revoke(deviceId),
+    ring: offer => session.ring(offer),
   };
 }

@@ -18,7 +18,8 @@ export interface HostAttachment { id: string; kind: "image" | "voice" | "file"; 
 
 export type DurableFrame =
   | { t: "deliver"; key: string; text: string; kind: "reply" | "notice" | "briefing"; tier: number;
-      buttons?: Button[]; attachments?: HostAttachment[]; replyTo?: string; topic?: string; at: string }
+      buttons?: Button[]; attachments?: HostAttachment[]; replyTo?: string; topic?: string; at: string; callExpiresAt?: string; callTone?: "urgent" | "gentle";
+      opener?: string; questions?: string[] }
   | { t: "approval"; key: string; title: string; body: string; buttons: Button[]; expiresAt?: string; at: string }
   | { t: "approval-state"; key: string; state: ApprovalState };
 
@@ -157,9 +158,15 @@ export function approvalFrame(m: OutboundMessage, at: string): DurableFrame {
 
 export function deliverFrames(m: OutboundMessage, attachments: HostAttachment[], maxTextLength: number, at: string): DurableFrame[] {
   const kind = m.presentation?.kind === "reply" ? "reply" : "notice";
-  const tier = tierOf(m);
+  const tier = m.incomingCall ? 4 : tierOf(m);
   return splitText(m.text, maxTextLength).map((part, index) => ({
     t: "deliver", key: index ? `${m.key}#${index + 1}` : m.key, text: part, kind, tier,
+    ...(m.incomingCall ? {
+      callExpiresAt: new Date(m.incomingCall.expiresAt).toISOString(),
+      callTone: m.incomingCall.tone ?? "gentle",
+      opener: m.incomingCall.opener,
+      questions: m.incomingCall.questions,
+    } : {}),
     ...(index === 0 && m.buttons?.length ? { buttons: m.buttons } : {}),
     ...(index === 0 && attachments.length ? { attachments } : {}),
     ...(m.replyTo ? { replyTo: m.replyTo } : {}),

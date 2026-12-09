@@ -4,6 +4,13 @@ import {
   createAppAdapter, gatewayBinder, gatewayDirectory, loadConfig, stateDirectory,
   type PaImGateway, type WebServerLike,
 } from "../core/index.ts";
+import type { CallOffer } from "../core/types.ts";
+
+declare module "@deepseek-ai/cordis" {
+  interface Context {
+    paAppCalls: { ring(offer: CallOffer): Promise<boolean> };
+  }
+}
 
 type PluginContext = Context & {
   paImGateway: Pick<PaImGateway, "register"> & Partial<Pick<PaImGateway, "unavailable">>;
@@ -30,7 +37,9 @@ export function apply(ctx: Context, config: Config = {}) {
   const adapter = createAppAdapter({
     stateDir, webServer, config: loaded.config, logger,
     binder: gatewayBinder(gatewayDirectory(stateDir), logger),
+    startVoiceCall: () => (ctx.get("paVoice") as { startAppCall?(): string } | undefined)?.startAppCall?.(),
   });
+  ctx.provide("paAppCalls", { ring: adapter.ring });
   ctx.effect(() => {
     const unregister = channels.register(adapter);
     return async () => {
