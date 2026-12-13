@@ -1,0 +1,3 @@
+- insert:
+    - id: pa-imgateway-weixin
+      name: './src/plugin.ts'
