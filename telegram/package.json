@@ -1,0 +1,31 @@
+{
+  "name": "@pa-imgateway/telegram",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Telegram channel adapter for the PA IM gateway (Bot API long polling).",
+  "license": "MIT",
+  "engines": { "node": ">=24.9.0", "dsh": ">=0.2.2-rc.5 <0.3.0" },
+  "main": "./src/dsh/plugin.ts",
+  "exports": { ".": "./src/dsh/plugin.ts", "./core": "./src/core/index.ts" },
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc -p .",
+    "doctor": "node bin/doctor.ts"
+  },
+  "dependencies": {
+    "grammy": "^1.48.0",
+    "marked": "^18.3.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0",
+    "@deepseek-ai/schemastery": "~3.19.0"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0",
+    "@deepseek-ai/schemastery": "~3.19.0",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}
