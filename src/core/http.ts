@@ -54,6 +54,7 @@ export interface HttpOptions {
   paired(device: Device): void;
   respondToCall?(device: string, key: string, answer: boolean): string | boolean;
   startVoiceCall?(): string | undefined;
+  startRemoteVoiceCall?(): { url: string } | { error: "busy" | "unavailable" };
 }
 
 /** Throttles wrong pairing codes: ten misses a minute, then 429 until the window passes. */
@@ -190,6 +191,17 @@ export function httpRoutes(options: HttpOptions): WebRoute[] {
       if (!device) return;
       const body = await readJson(req) as { key?: unknown; answer?: unknown; start?: unknown } | null;
       if (body?.start === true) {
+        const remoteDevice = req.headers["x-pa-remote-device"];
+        if (remoteDevice !== undefined) {
+          if (remoteDevice !== device.id || typeof req.headers["x-pa-remote-session"] !== "string") {
+            return json(res, 403, { error: "device-mismatch" });
+          }
+          const started = options.startRemoteVoiceCall?.();
+          if (started && "url" in started) return json(res, 200, started);
+          return started?.error === "busy"
+            ? json(res, 409, { error: "call-busy" })
+            : json(res, 503, { error: "voice-unavailable" });
+        }
         const url = options.startVoiceCall?.();
         return url ? json(res, 200, { url }) : json(res, 409, { error: "call-unavailable" });
       }

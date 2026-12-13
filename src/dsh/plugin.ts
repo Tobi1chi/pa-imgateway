@@ -38,6 +38,9 @@ export function apply(ctx: Context, config: Config = {}) {
     stateDir, webServer, config: loaded.config, logger,
     binder: gatewayBinder(gatewayDirectory(stateDir), logger),
     startVoiceCall: () => (ctx.get("paVoice") as { startAppCall?(): string } | undefined)?.startAppCall?.(),
+    startRemoteVoiceCall: () => (ctx.get("paVoice") as {
+      startRemoteAppCall?(): { url: string } | { error: "busy" | "unavailable" };
+    } | undefined)?.startRemoteAppCall?.() ?? { error: "unavailable" },
   });
   ctx.provide("paAppCalls", { ring: adapter.ring });
   ctx.effect(() => {

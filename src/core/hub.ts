@@ -18,6 +18,7 @@ interface Connection {
   ws: WebSocket;
   device: Device;
   tokenHash: string;
+  remote: boolean;
   lastIn: number;
   lastPing: number;
   /** False until welcome and the replay are written; frames pushed meanwhile go out with the replay. */
@@ -46,7 +47,7 @@ export class Hub {
   private readonly live = new Map<string, Connection>();
   private readonly waiters = new Map<string, Set<Waiter>>();
   private readonly inflight = new Map<string, Promise<SendResult>>();
-  private call?: { device: string; offer: CallOffer; answered: boolean };
+  private call?: { device: string; offer: CallOffer; remote: boolean; answered: boolean };
   private readonly typingTimers = new Map<string, NodeJS.Timeout>();
   private readonly timer: NodeJS.Timeout;
   private sink?: ChannelSink;
@@ -87,7 +88,7 @@ export class Hub {
 
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
     if (this.stopped) { socket.destroy(); return; }
-    this.wss.handleUpgrade(req, socket, head, ws => this.accept(ws));
+    this.wss.handleUpgrade(req, socket, head, ws => this.accept(ws, req.headers["x-pa-remote-device"]));
   }
 
   private write(ws: WebSocket, frame: object) {
@@ -105,7 +106,7 @@ export class Hub {
     setTimeout(() => ws.terminate(), 2_000).unref();
   }
 
-  private accept(ws: WebSocket) {
+  private accept(ws: WebSocket, remoteDevice: string | string[] | undefined) {
     if (this.stopped) { ws.terminate(); return; }
     this.sockets.add(ws);
     let connection: Connection | undefined;
@@ -128,7 +129,7 @@ export class Hub {
       if (!connection) {
         if (frame.t !== "hello") return this.fail(ws, "unauthorized", "先发 hello");
         clearTimeout(hello);
-        connection = this.authenticate(ws, frame);
+        connection = this.authenticate(ws, frame, remoteDevice === frame.device.id);
         return;
       }
       connection.lastIn = this.now();
@@ -136,7 +137,7 @@ export class Hub {
     });
   }
 
-  private authenticate(ws: WebSocket, hello: Extract<ClientFrame, { t: "hello" }>): Connection | undefined {
+  private authenticate(ws: WebSocket, hello: Extract<ClientFrame, { t: "hello" }>, remote: boolean): Connection | undefined {
     const tokenHash = hashToken(hello.token);
     const found = this.store.deviceByToken(tokenHash);
     if (!found || found.id !== hello.device.id) {
@@ -151,7 +152,7 @@ export class Hub {
     this.store.raiseSeq(found.id, hello.lastSeq);
     this.acknowledge(found.id, hello.lastSeq);
     const device = this.store.device(found.id)!;
-    const connection: Connection = { ws, device, tokenHash, lastIn: now, lastPing: 0, ready: false, chain: Promise.resolve() };
+    const connection: Connection = { ws, device, tokenHash, remote, lastIn: now, lastPing: 0, ready: false, chain: Promise.resolve() };
     this.live.set(device.id, connection);
     void this.options.agent().then(agent => {
       if (this.live.get(device.id) !== connection) return;
@@ -287,10 +288,10 @@ export class Hub {
 
   async ring(offer: CallOffer): Promise<boolean> {
     if (this.stopped || (this.call && !this.call.answered && this.call.offer.expiresAt > this.now())) return false;
-    const target = [...this.live.values()].filter(connection => connection.ready)
+    const target = [...this.live.values()].filter(connection => connection.ready && (!offer.remoteOnly || connection.remote))
       .sort((a, b) => b.lastIn - a.lastIn)[0];
     if (!target) return false;
-    const call = { device: target.device.id, offer, answered: false };
+    const call = { device: target.device.id, offer, remote: target.remote, answered: false };
     this.call = call;
     const result = await this.send({
       key: offer.key, conversation: call.device, text: offer.text,
@@ -304,7 +305,7 @@ export class Hub {
     const call = this.call;
     if (!call || call.device !== device || call.offer.key !== key || call.offer.expiresAt <= this.now()) return false;
     if (answer) {
-      const url = call.offer.accept();
+      const url = call.offer.accept(call.remote);
       if (url) call.answered = true;
       return url ?? false;
     }

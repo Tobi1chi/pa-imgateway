@@ -209,7 +209,10 @@ export class FakePhone {
   }
 }
 
-export interface FixtureOptions { config?: AppConfig; binder?: Binder; dataDir?: string; server?: FakeWebServer }
+export interface FixtureOptions {
+  config?: AppConfig; binder?: Binder; dataDir?: string; server?: FakeWebServer;
+  startRemoteVoiceCall?: Parameters<typeof createAppAdapter>[0]["startRemoteVoiceCall"];
+}
 
 export async function fixture(t: TestContext, options: FixtureOptions = {}) {
   const dataDir = options.dataDir ?? await mkdtemp(join(tmpdir(), "pa-app-test-"));
@@ -219,7 +222,10 @@ export async function fixture(t: TestContext, options: FixtureOptions = {}) {
   const adapters: AppAdapter[] = [];
   const phones: FakePhone[] = [];
   const make = () => {
-    const adapter = createAppAdapter({ stateDir, webServer: server.webServer, config, binder: options.binder });
+    const adapter = createAppAdapter({
+      stateDir, webServer: server.webServer, config, binder: options.binder,
+      startRemoteVoiceCall: options.startRemoteVoiceCall,
+    });
     adapters.push(adapter);
     return adapter;
   };

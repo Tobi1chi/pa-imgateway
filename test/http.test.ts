@@ -11,6 +11,29 @@ import { eventually, fixture } from "./fake.ts";
 const run = promisify(execFile);
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIM/4EAAB/uBfsL2WiLAAAAAElFTkSuQmCC", "base64");
 
+test("Noise 拨号核对设备并区分占线和语音服务不可用", async t => {
+  const url = "https://127.0.0.1/#token=fixture&call=1";
+  let result: { url: string } | { error: "busy" | "unavailable" } = { url };
+  const f = await fixture(t, { startRemoteVoiceCall: () => result });
+  await f.adapter.start(f.recorder.sink);
+  const phone = f.phone("voice-phone");
+  const { body } = await phone.pair(f.code());
+  const { token } = body as { token: string };
+  const start = (device = phone.id) => fetch(`${phone.base}/pa-app/call`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "x-pa-remote-device": device, "x-pa-remote-session": "session" },
+    body: '{"start":true}',
+  });
+  assert.equal((await start("other-phone")).status, 403);
+  const ok = await start();
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { url });
+  result = { error: "busy" };
+  assert.equal((await start()).status, 409);
+  result = { error: "unavailable" };
+  assert.equal((await start()).status, 503);
+});
+
 test("配对：有效码换到令牌，只存哈希，并绑定到网关", async t => {
   const bound: Array<Pick<Device, "id" | "name">> = [];
   const f = await fixture(t, { binder: { bind: d => { bound.push(d); return true; }, unbind: () => true } });

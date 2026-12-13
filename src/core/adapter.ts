@@ -54,6 +54,7 @@ export function createAppAdapter(options: AppAdapterOptions): AppAdapter {
             paired: device => { live.revalidate(device.id); live.report(); },
             respondToCall: (device, key, answer) => live.respondToCall(device, key, answer),
             startVoiceCall: options.startVoiceCall,
+            startRemoteVoiceCall: options.startRemoteVoiceCall,
           })) disposers.push(options.webServer.register(route));
           disposers.push(options.webServer.registerUpgrade({ path: PATHS.ws, handler: (req, socket, head) => live.upgrade(req, socket, head) }));
           prune();

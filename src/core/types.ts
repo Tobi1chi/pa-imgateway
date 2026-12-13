@@ -104,7 +104,8 @@ export interface CallOffer {
   key: string;
   text: string;
   expiresAt: number;
-  accept(): string | undefined;
+  remoteOnly?: boolean;
+  accept(remote: boolean): string | undefined;
   decline(): void;
 }
 
@@ -182,4 +183,5 @@ export interface AppAdapterOptions {
   logger?: Logger;
   now?: () => number;
   startVoiceCall?(): string | undefined;
+  startRemoteVoiceCall?(): { url: string } | { error: "busy" | "unavailable" };
 }
