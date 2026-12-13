@@ -1,0 +1,16 @@
+node_modules/
+lib/
+*.db*
+config.json
+
+.npm-cache/
+.tmp/
+.env
+.env.*
+*.local
+.DS_Store
+*.log
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*

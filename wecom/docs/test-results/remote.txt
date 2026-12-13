@@ -1,0 +1,44 @@
+（测试跑在整体改名之前，下文的包名、路径和叫法已按新名替换，其余为原文。）
+远端 ubuntu-rx7800xt, Node 24.9.0, DSH 0.2.2-rc.5, 网关源码取自 2026-11-29 12:5x
+依次是：网关构建、模块构建、单元测试 54、DSH 集成 3、隐藏验收加一致性 78（当时还没有 F13）、真网关联调。假企微，无模型，模拟凭证。
+
+  "stdout": "host-built
+wecom-built
+ℹ tests 54
+ℹ pass 54
+ℹ fail 0
+ℹ tests 3
+ℹ pass 3
+ℹ fail 0
+  ✖ edit 修改原平台消息 (33.469368ms)
+✖ edit 修改原平台消息 (33.469368ms)
+✖ failing tests:
+✖ wecom (2342.246883ms)
+ℹ fail 1
+ℹ pass 76
+ℹ skipped 1
+ℹ tests 78
+== e2e
+subscribed
+{"cmd":"aibot_send_msg","body":{"chatid":"owner","chat_type":1,"msgtype":"markdown","markdown":{"content":"我们还没绑定。在 PA 那台机器上运行 `pa-imgateway pair ZKTE5Q` 就行。这串码 10 分钟有效。"}}}
+通道网关正在运行
+wecom  已连接  未绑定  待发 0  待确认 0
+
+绑好了：wecom / bot-hidden-1 / owner
+
+--- after pair ---
+{"cmd":"aibot_send_msg","body":{"chatid":"owner","chat_type":1,"msgtype":"markdown","markdown":{"content":"绑好了。以后在这儿跟我说就行。"}}}
+{"cmd":"aibot_respond_msg","body":{"msgtype":"stream","stream":{"id":"wecom-30ba0600-a93e-4450-9208-4e1d8acdb142","finish":false,"content":"正在处理…"}}}
+{"cmd":"aibot_respond_msg","body":{"msgtype":"stream","stream":{"id":"wecom-30ba0600-a93e-4450-9208-4e1d8acdb142","finish":true,"content":"刚才出了点岔子，没弄成。你再说一遍我重试？"}}}
+通道网关正在运行
+wecom  已连接  已绑定  待发 0  待确认 0
+
+没有待发消息。
+
+dsh exit 0
+--- dsh output (tail) ---
+
+secret in dsh output: false
+E2E OK
+",
+  "stderr": "",

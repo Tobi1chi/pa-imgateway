@@ -1,0 +1,114 @@
+（测试跑在整体改名之前，下文的包名、路径和叫法已按新名替换，其余为原文。）
+本地 macOS, Node v25.8.1, 2026-11-29 12:58:47
+▶ wecom
+  ✔ start 后报告 connected (26.6965ms)
+  ✔ 文本入站字段和 id 在重复投递时稳定 (26.187625ms)
+  ✔ 持久队列先确认平台，sink 拒绝后自行重试且只成功一次 (86.309667ms)
+  ✔ 重启后持久队列恢复，平台不重投且只成功一次 (130.197583ms)
+  ✔ 入站 image 有文件和 MIME (24.123042ms)
+  ﹣ 入站 voice 有文件和 MIME (1.52625ms) # 假平台没有提供 injectVoice
+  ✔ 入站 file 有文件和 MIME (26.697417ms)
+  ✔ 群消息带会话和 @ 标志 (29.515333ms)
+  ✔ 能发文本与 Markdown (15.791375ms)
+  ✔ 长消息拆分后内容完整、顺序正确、每条在限额内 (15.936292ms)
+  ✔ 按钮或数字回复可还原原始按钮 id (24.748208ms)
+  ✖ edit 修改原平台消息 (17.673834ms)
+  ✔ partial send、partial edit、定稿 edit 用同一条平台消息 (96.923292ms)
+  ✔ 纯图片出站保留空 text (28.702875ms)
+  ✔ 失败映射 window-closed (14.1795ms)
+  ✔ 失败映射 rate-limited (15.352583ms)
+  ✔ 失败映射 auth (14.473167ms)
+  ✔ 失败映射 network (95.590292ms)
+  ✔ 失败映射 unsupported (15.780666ms)
+  ✔ 失败映射 unknown (317.113333ms)
+  ✔ 失败映射 timeout (316.042625ms)
+  ✔ idempotentSend 同 key 只发一次 (16.6125ms)
+  ✔ 断线报告 reconnecting，重连后补投 (98.524958ms)
+  ✔ stop 后连接关闭，也没有新的回调 (595.458292ms)
+  ✔ 并发 send 回执与内容各自对应 (20.0015ms)
+✖ wecom (2071.583875ms)
+✔ F01 迟到回执：不重连、别的会话不受影响、同一回调之后仍能定稿 (518.955333ms)
+✔ F02 别的 key 不抢 partial 流 (130.543417ms)
+✔ F02b 审批/通知不占 typing 流，普通回复才用掉 (29.490125ms)
+✔ F03 卡住的定稿不堵会话；原 key 仍能完成 (312.101375ms)
+✔ F04 一个字都没写出去时可以换内容定稿 (310.721125ms)
+✔ F05 stop 收尾说人话 (136.303042ms)
+✔ F06 中文附件名：百分号编码与原始 UTF-8 (62.846916ms)
+✔ F08 有 chatid、没有 chattype → 群 (25.627125ms)
+✔ F10 卡片标题不重复；长标题保全文；降级文字保全文 (33.61775ms)
+✔ F11 开不了流时 partial 返回 unsupported，什么都不发 (14.374791ms)
+✔ F12 每段不超过 maxTextLength 与 20480 字节 (16.989375ms)
+✔ F13 拆条中途失败，重试只补发没发出的分片 (282.539375ms)
+✔ H01 连接：订阅帧、心跳、能力声明 (428.452875ms)
+✔ H02 单聊文本字段 (24.20525ms)
+✔ H03 群聊去 @、带空格的机器人名 (48.668333ms)
+✔ H04 重复消息只投递一次，重启后也排重；compat_info 忽略 (353.891208ms)
+✔ H05 sink 失败重试，同会话按序，别的会话不受阻 (297.052458ms)
+✔ H06 没处理完就重启，补投不丢 (297.993042ms)
+✔ H07 图片、文件、视频解密落盘；重试不重复下载 (92.626834ms)
+✔ H08 语音转写、图文混排、引用、未知类型 (49.6755ms)
+✔ H09 下载失败或超大：文字照常投递并说明；慢下载不断线 (1702.097791ms)
+✔ H10 进入会话欢迎语；关闭则不发 (191.557417ms)
+✔ H11 掉线重连、心跳无回执重连 (980.705542ms)
+✔ H12 凭证无效：needs-login、慢重试、send 报错、日志无 secret；改对后恢复 (1813.4845ms)
+ℹ reason while needs-login: auth
+✔ H13 被另一个连接踢掉：failed，不再自动重连 (527.077292ms)
+✔ H14 stop 幂等、可再启动；sink 卡住时 stop 不挂死 (190.907208ms)
+✔ H15 loadConfig (1.4825ms)
+✔ S01 主动推送单聊/群聊；坏会话号、空消息 (27.438417ms)
+✔ S02 长消息拆分：字节上限、不丢字、代码围栏、代理对 (38.684042ms)
+✔ S03 同 key 幂等：重复、并发、重启后 (108.188875ms)
+✔ S04 回执超时与发出后断线 → unknown，绝不重发（含重启） (382.065792ms)
+✔ S05 发送中途停机，重启后同 key 视为 unknown (36.684584ms)
+✔ S06 没连上 → network，之后同 key 能发 (624.260708ms)
+✔ S07 846607：没聊过 → window-closed；聊过 → rate-limited (32.050167ms)
+✔ S08 其他错误码映射 (18.89975ms)
+✔ S09 拆条中途被限，重试只补发剩下的 (119.593208ms)
+ℹ retry: {"ok":false,"reason":"rate-limited","detail":"企业微信发送较频繁，请稍后再试。","retryAfterMs":59897}
+✔ S10 本地限流，重启后记得；rate-limited 带 retryAfterMs (29.167417ms)
+✔ S11 附件上传：图片、大文件分片、语音降级为文件 (39.642ms)
+✔ S12 超限附件什么都不发；缺文件同理；超大图片当文件 (93.093792ms)
+✔ S13 上传超时算 network，可重试且文字不重复 (324.457709ms)
+✔ T01 typing → 同一条流变成回答 (34.759375ms)
+✔ T02 replyTo 走被动回复；其余主动推送 (28.889166ms)
+✔ T03 流式：节流合并、定稿、重复定稿、定稿后不可改 (960.279958ms)
+✔ T04 流式超长定稿拆分 (190.004541ms)
+✔ T05 流超时自动收尾，之后定稿另发新消息 (684.0025ms)
+✔ T06 定稿被 846608 拒绝 → 改主动推送；stop 收尾打开的流 (50.647083ms)
+✔ B01 短文本一张卡；点击回调；自动更新卡片 (267.344125ms)
+✔ B02 同一人只认第一次点击（含重启）；占位按钮忽略；重启后点击仍认得 (653.846917ms)
+✔ B03 sink.action 里 edit 卡片：不死锁、只更新一次、用网关内容 (477.15175ms)
+✔ B04 sink.action 慢/失败也按时更新卡片，动作不丢；点击不被卡住的消息挡住 (296.99825ms)
+✔ B05 过了窗口的卡片、从没点过的卡片改不了 (14.127708ms)
+✔ B06 长正文先发全文再发卡；超过 6 个按钮分卡；群聊更新只改点击者 (280.156625ms)
+✔ B07 卡片被拒 → 回复数字；越界当消息；buttons=text 模式、重启后仍有效 (90.5755ms)
+✔ B08 sink.message 里调用 send/typing 不死锁 (25.828042ms)
+ℹ tests 79
+ℹ suites 1
+ℹ pass 77
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 10281.325125
+
+✖ failing tests:
+
+test at ../../../../../../../Users/tobiichieigetsu/Workspace/AI/pa-imgateway/gateway/packages/conformance/src/conformance.ts:44:5
+✖ edit 修改原平台消息 (17.673834ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert((await a.edit ("dm", id, sample("改过了", "edit"))).ok)
+  
+      at file:///Users/tobiichieigetsu/Workspace/AI/pa-imgateway/gateway/packages/conformance/src/conformance.ts:189:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async TestContext.<anonymous> (file:///Users/tobiichieigetsu/Workspace/AI/pa-imgateway/gateway/packages/conformance/src/conformance.ts:54:7)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
