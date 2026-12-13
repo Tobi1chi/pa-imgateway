@@ -203,16 +203,22 @@ export function createChannelHost(opts: ChannelHostOptions): ChannelHost {
     startTyping(inReplyTo) {
       const destination = config.typing && store.inboundSource(inReplyTo)?.destination;
       if (!destination) return () => {};
+      let active = true;
       const typing = () => {
         const entry = adapters.get(destination.channel);
         if (entry?.state === "connected" && entry.adapter.capabilities.typing && entry.adapter.typing) {
-          void Promise.resolve().then(() => entry.adapter.typing!(destination.conversation)).catch(() => {});
+          void Promise.resolve().then(() => {
+            if (active) return entry.adapter.typing!(destination.conversation);
+          }).catch(() => {});
         }
       };
       typing();
       const timer = setInterval(typing, 5000);
       timer.unref();
-      return () => clearInterval(timer);
+      return () => {
+        active = false;
+        clearInterval(timer);
+      };
     },
     async reportTurnFailure(key, inReplyTo) {
       const source = store.inboundSource(inReplyTo);

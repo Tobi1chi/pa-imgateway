@@ -15,7 +15,6 @@ const successSuffix = "。没别的事就直接结束，不用再写正文";
 const reminderText = "上一轮的正文用户没看到。要让用户看到，就用 im_send 发一遍；不用让用户知道就直接结束，什么也不写。";
 
 interface PaVoice {
-  callUser(key: string, reason: string, tone?: "urgent" | "gentle", checkIn?: { opener?: string; questions?: string[] }): Promise<boolean>;
   synthesizeNote(text: string, signal?: AbortSignal): Promise<Attachment>;
 }
 
@@ -49,7 +48,8 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
         }
         return;
       }
-      const source = event.data.source as Source & { replyTo?: string };
+      const source = event.data.source as Source & { replyTo?: string; heartbeat?: boolean };
+      if (source.kind === "pa-agentmsg" && source.heartbeat && !turn.hasUser) turn.reminder = true;
       const replyTo = source.paMessage?.id ?? (source.kind === "pa-agentmsg" ? source.replyTo : undefined);
       if (source.paMessage || source.kind === "user" || replyTo) {
         turn.hasUser = true;
@@ -82,7 +82,10 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
       turn.calls.delete(callId);
       if (!isError && name !== undefined) {
         turn.lastSuccessfulTool = name;
-        if (name === "im_send") turn.sent = true;
+        if (name === "im_send" || name === "voice_call") {
+          turn.sent = true;
+          turn.stopTyping?.();
+        }
       }
     } else if (turn && event.type === "turn/end") {
       const { number, replyTo, web, lastSuccessfulTool, stopTyping, reminder, sent, hasText, voice } = turn;
@@ -105,7 +108,7 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
         });
       }
       if (replyTo && ["error", "blocked", "interrupted", "aborted"].includes(reason.kind)
-        && !((lastSuccessfulTool === "im_send" || reminder) && reason.kind === "error" && reason.error.code === "EMPTY_RESPONSE")) {
+        && !((lastSuccessfulTool === "im_send" || lastSuccessfulTool === "voice_call" || reminder) && reason.kind === "error" && reason.error.code === "EMPTY_RESPONSE")) {
         void host.reportTurnFailure(`im-failure:${id}:${number}`, replyTo).catch(() => ctx.logger.warn("通道失败提示暂未保存"));
       }
     }
@@ -125,10 +128,6 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
       topic: { type: "string", description: "所属话题" },
       to: { type: "string", description: "通道或会话 ID。留空回用户最后说话的地方，本轮无来信就发最近用过的 IM 私聊" },
       voice: { type: "string", description: "想用语音聊时填写口语正文。用户用语音说话时可以用，平时也可以自然地选用。text 保留可读内容。" },
-      call: { type: "boolean", description: "想和用户实时聊两句时设为 true，给已配对的 PA 手机发以来电。text 写简短的来电缘由。" },
-      urgent_call: { type: "boolean", description: "只有这件事需要主人马上决定时才设为 true，手机显示急事来电。" },
-      opener: { type: "string", description: "想你来电的简短开场白，默认是在干嘛呢。" },
-      questions: { type: "array", items: { type: "string" }, description: "想你来电里最多两句轻松的问话。" },
     },
     output: { schema: { type: "string" }, render: (_args, text) => [{ type: "text", text }] },
     async execute(args, { agent, callId, signal }) {
@@ -138,18 +137,11 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
       if (!text) throw new Error("失败：正文不能为空");
       const to = args.to?.trim();
       // The same text to the same place twice in a row is a model slip.
-      const sameText = JSON.stringify([to ?? "", text, args.files ?? [], args.voice ?? "", args.call ?? false]);
+      const sameText = JSON.stringify([to ?? "", text, args.files ?? [], args.voice ?? ""]);
       if (turn.sentTexts?.has(sameText)) return "刚发过同样的话" + successSuffix;
       const current = turn;
       const remember = () => { (current.sentTexts ??= new Set()).add(sameText); };
       const voice = ctx.get("paVoice") as PaVoice | undefined;
-      const keyForCall = `im:${id}:${number}:${callId}`;
-      if (args.call && voice?.callUser && await imOperation(() => voice.callUser(keyForCall, text, args.urgent_call ? "urgent" : "gentle", {
-        opener: args.opener, questions: args.questions,
-      }))) {
-        remember();
-        return "已向手机发起来电，等待用户接听" + successSuffix;
-      }
       const route = !to && web ? { web: true } : await imOperation(() => host.resolveImRoute(to, replyTo));
       if ("error" in route) throw new Error(`失败：${route.error}`);
       const attachments: Attachment[] = [];

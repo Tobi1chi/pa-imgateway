@@ -9,6 +9,7 @@ import type { ImageBlock } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { createChannelHost, toContentParts, type Attachment, type PaAgentmsg, type PaImGateway, type Transcriber } from "@pa-imgateway/core";
 import { installApproval } from "./approval.ts";
+import { installVoiceCall } from "./voice-call.ts";
 import { installImSend } from "./im-send.ts";
 import { mainSession } from "./main.ts";
 import { configSchema, paDataDir, type Config as Settings } from "./settings.ts";
@@ -80,6 +81,7 @@ export function apply(ctx: Context, config: Settings) {
   ctx.on("internal/service", (key) => { if (key === "paAgentmsg") refreshRecipient(); });
   refreshRecipient();
   installImSend(ctx, sessionId, host);
+  installVoiceCall(ctx, sessionId);
   void Promise.resolve().then(() => ctx.get("loader")?.await()).then(() => {
     if (shutdown.signal.aborted) return;
     loaded = true;
