@@ -1,0 +1,15 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true
+  },
+  "body": {
+    "padding": "12px 12px 12px 12px",
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "我先核对交付清单，马上把差异整理给你。"
+      }
+    ]
+  }
+}

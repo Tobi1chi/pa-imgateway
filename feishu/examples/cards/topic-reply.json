@@ -1,0 +1,15 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true
+  },
+  "body": {
+    "padding": "12px 12px 12px 12px",
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "已更新 **周五交付清单**，新增两份验收记录。"
+      }
+    ]
+  }
+}

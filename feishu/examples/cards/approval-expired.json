@@ -1,0 +1,22 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "已过期 · 14:30"
+    },
+    "template": "grey"
+  },
+  "body": {
+    "padding": "12px 12px 12px 12px",
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "30 分钟内未收到答复，这封邮件暂不发送。\n\n**收件人**　老王（wang@example.com）\n\n**主题**　周五交付确认\n\n**正文摘要**　告知老王周五下午发交付包，请他回复确认。"
+      }
+    ]
+  }
+}

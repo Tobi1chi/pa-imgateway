@@ -1,0 +1,15 @@
+node_modules/
+*.log
+.tmp/
+lib/
+config.json
+feishu.sqlite*
+files/
+.env
+.env.*
+*.local
+.DS_Store
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
