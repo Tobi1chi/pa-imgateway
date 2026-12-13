@@ -14,6 +14,10 @@ const imageMimes = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"
 const successSuffix = "。没别的事就直接结束，不用再写正文";
 const reminderText = "上一轮的正文用户没看到。要让用户看到，就用 im_send 发一遍；不用让用户知道就直接结束，什么也不写。";
 
+interface PaVoice {
+  synthesizeNote(text: string, signal?: AbortSignal): Promise<Attachment>;
+}
+
 declare module "@deepseek-ai/dsh-llm" {
   interface MessageSourceMap {
     "pa-imgateway": { kind: "pa-imgateway"; form: "notice"; summary: string; replyTo?: string; web?: boolean };
@@ -44,7 +48,8 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
         }
         return;
       }
-      const source = event.data.source as Source & { replyTo?: string };
+      const source = event.data.source as Source & { replyTo?: string; heartbeat?: boolean };
+      if (source.kind === "pa-agentmsg" && source.heartbeat && !turn.hasUser) turn.reminder = true;
       const replyTo = source.paMessage?.id ?? (source.kind === "pa-agentmsg" ? source.replyTo : undefined);
       if (source.paMessage || source.kind === "user" || replyTo) {
         turn.hasUser = true;
@@ -77,7 +82,10 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
       turn.calls.delete(callId);
       if (!isError && name !== undefined) {
         turn.lastSuccessfulTool = name;
-        if (name === "im_send") turn.sent = true;
+        if (name === "im_send" || name === "voice_call") {
+          turn.sent = true;
+          turn.stopTyping?.();
+        }
       }
     } else if (turn && event.type === "turn/end") {
       const { number, replyTo, web, lastSuccessfulTool, stopTyping, reminder, sent, hasText, voice } = turn;
@@ -100,7 +108,7 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
         });
       }
       if (replyTo && ["error", "blocked", "interrupted", "aborted"].includes(reason.kind)
-        && !((lastSuccessfulTool === "im_send" || reminder) && reason.kind === "error" && reason.error.code === "EMPTY_RESPONSE")) {
+        && !((lastSuccessfulTool === "im_send" || lastSuccessfulTool === "voice_call" || reminder) && reason.kind === "error" && reason.error.code === "EMPTY_RESPONSE")) {
         void host.reportTurnFailure(`im-failure:${id}:${number}`, replyTo).catch(() => ctx.logger.warn("通道失败提示暂未保存"));
       }
     }
@@ -119,6 +127,7 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
       files: { type: "array", items: { type: "string" }, description: "本机文件，相对路径以会话工作目录为准" },
       topic: { type: "string", description: "所属话题" },
       to: { type: "string", description: "通道或会话 ID。留空回用户最后说话的地方，本轮无来信就发最近用过的 IM 私聊" },
+      voice: { type: "string", description: "想用语音聊时填写口语正文。用户用语音说话时可以用，平时也可以自然地选用。text 保留可读内容。" },
     },
     output: { schema: { type: "string" }, render: (_args, text) => [{ type: "text", text }] },
     async execute(args, { agent, callId, signal }) {
@@ -128,13 +137,22 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
       if (!text) throw new Error("失败：正文不能为空");
       const to = args.to?.trim();
       // The same text to the same place twice in a row is a model slip.
-      const sameText = JSON.stringify([to ?? "", text, args.files ?? []]);
+      const sameText = JSON.stringify([to ?? "", text, args.files ?? [], args.voice ?? ""]);
       if (turn.sentTexts?.has(sameText)) return "刚发过同样的话" + successSuffix;
       const current = turn;
       const remember = () => { (current.sentTexts ??= new Set()).add(sameText); };
+      const voice = ctx.get("paVoice") as PaVoice | undefined;
       const route = !to && web ? { web: true } : await imOperation(() => host.resolveImRoute(to, replyTo));
       if ("error" in route) throw new Error(`失败：${route.error}`);
       const attachments: Attachment[] = [];
+      if (!("web" in route) && args.voice?.trim() && voice?.synthesizeNote) {
+        try {
+          attachments.push(await voice.synthesizeNote(args.voice, signal));
+        } catch {
+          signal?.throwIfAborted();
+          logger.info("语音消息合成失败，继续发送文字。");
+        }
+      }
       if (args.files?.length) {
         const cwd = await imOperation(() => ctx.workingDirectory.ensure(agent, signal));
         for (const file of args.files) {

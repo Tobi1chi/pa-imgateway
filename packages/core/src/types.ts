@@ -38,8 +38,11 @@ export interface PaImGateway<Image = { type: "image" }> {
   deliver: UserRecipient["deliver"];
   toContentParts(attachments: Attachment[]): Promise<Array<TextPart | Image>>;
 }
+export type KnownChannelId = "feishu" | "weixin" | "telegram" | "wecom";
+export type ChannelId = KnownChannelId | (string & {});
+
 export interface ChannelAdapter {
-  id: "feishu" | "weixin" | "telegram" | "wecom";
+  id: ChannelId;
   capabilities: {
     markdown: boolean; buttons: boolean; edit: boolean; typing: boolean; threads: boolean;
     inbound: Array<"text" | "image" | "voice" | "file">;

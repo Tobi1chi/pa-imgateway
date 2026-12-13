@@ -2,17 +2,7 @@ import Schema from "@deepseek-ai/schemastery";
 import { dshHomePath } from "@deepseek-ai/dsh-home-paths";
 import { hostConfig, type DeepPartial, type HostConfig } from "@pa-imgateway/core";
 
-export interface ApprovalRules {
-  externalMail: boolean;
-  submitForm: boolean;
-  browserLogin: boolean;
-  deleteFile: boolean;
-}
-export const defaultRules: ApprovalRules = { externalMail: true, submitForm: true, browserLogin: true, deleteFile: false };
-export type Config = Omit<DeepPartial<HostConfig>, "approval"> & {
-  dataDir?: string;
-  approval?: DeepPartial<HostConfig["approval"]> & { rules?: Partial<ApprovalRules> | { get(): ApprovalRules } };
-};
+export type Config = DeepPartial<HostConfig> & { dataDir?: string };
 
 const defaults = hostConfig();
 const choice = <T extends string>(values: T[]) => Schema.union(values);
@@ -32,10 +22,6 @@ export const configSchema = Schema.object({
     style: choice(["detail", "compact"]).default(defaults.approval.style),
     showArguments: Schema.boolean().default(true),
     allowRevise: Schema.boolean().default(false),
-    rules: Schema.object({
-      externalMail: Schema.boolean().default(true), submitForm: Schema.boolean().default(true),
-      browserLogin: Schema.boolean().default(true), deleteFile: Schema.boolean().default(false),
-    }).default(defaultRules).volatile(),
   }),
   topics: choice(["quote", "thread", "off"]).default(defaults.topics),
   delivery: Schema.object({

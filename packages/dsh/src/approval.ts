@@ -45,10 +45,3 @@ export function installApproval(ctx: Context, host: ChannelHost, showArguments: 
     return first.outcome;
   }, true);
 }
-
-export function removesFiles(tool: string, args: unknown): boolean {
-  if (tool !== "bash" && tool !== "pwsh" || typeof args !== "object" || args === null) return false;
-  const command: unknown = Reflect.get(args, "command");
-  return typeof command === "string" &&
-    /(?:^|[;&|\n(]|\b(?:then|do|else|sudo|command|env)\s+)\s*(?:[\w./-]*\/)?(?:rm|rmdir|unlink|trash|Remove-Item|del)(?=\s|$)|\bfind\s+[^\n;&|]*\s-delete(?=\s|$)/i.test(command);
-}

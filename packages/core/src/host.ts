@@ -21,6 +21,8 @@ function recoverLegacyDrafts(store: Store, now: number) {
   }
 }
 
+const VALID_CHANNEL_ID = /^[a-z0-9][a-z0-9_-]*$/;
+
 export function createChannelHost(opts: ChannelHostOptions): ChannelHost {
   const now = opts.now ?? Date.now;
   const log = opts.log ?? (() => {});
@@ -121,6 +123,7 @@ export function createChannelHost(opts: ChannelHostOptions): ChannelHost {
     register(adapter) {
       if (shutdown.signal.aborted) throw new Error("通道网关已停止");
       const id = adapter.id;
+      if (!VALID_CHANNEL_ID.test(id)) throw new Error(`通道 ID 无效：${id}`);
       if (adapters.has(id)) throw new Error(`通道 ${id} 已注册`);
       unavailable.delete(id);
       const entry: ActiveAdapter = { adapter, state: "starting" };
@@ -162,6 +165,7 @@ export function createChannelHost(opts: ChannelHostOptions): ChannelHost {
       };
     },
     unavailable(id, detail) {
+      if (!VALID_CHANNEL_ID.test(id)) throw new Error(`通道 ID 无效：${id}`);
       if (shutdown.signal.aborted || adapters.has(id)) return () => {};
       const owner = Symbol(id);
       unavailable.set(id, owner);
@@ -199,16 +203,22 @@ export function createChannelHost(opts: ChannelHostOptions): ChannelHost {
     startTyping(inReplyTo) {
       const destination = config.typing && store.inboundSource(inReplyTo)?.destination;
       if (!destination) return () => {};
+      let active = true;
       const typing = () => {
         const entry = adapters.get(destination.channel);
         if (entry?.state === "connected" && entry.adapter.capabilities.typing && entry.adapter.typing) {
-          void Promise.resolve().then(() => entry.adapter.typing!(destination.conversation)).catch(() => {});
+          void Promise.resolve().then(() => {
+            if (active) return entry.adapter.typing!(destination.conversation);
+          }).catch(() => {});
         }
       };
       typing();
       const timer = setInterval(typing, 5000);
       timer.unref();
-      return () => clearInterval(timer);
+      return () => {
+        active = false;
+        clearInterval(timer);
+      };
     },
     async reportTurnFailure(key, inReplyTo) {
       const source = store.inboundSource(inReplyTo);

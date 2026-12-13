@@ -128,6 +128,8 @@ CLI 与插件共用 `$PA_DATA_DIR/pa-imgateway/gateway/gateway.sqlite`。未设�
 
 ## 调度与投递细节
 
+网关只负责把审批送到用户面前并收回答复。哪些动作要先问用户由 pa-policy 的 `approval` 开关决定。
+
 ### IM 来信识别与错误提示
 
 网关通过 `source.paMessage` 或 `pa-agentmsg` 来源的 `replyTo` 识别 IM 来信。按钮入站 ID 带 `action:` 前缀，引用指向按钮所在消息。IM 来信轮次出错时，网关最多发一次失败提示；遇到 `EMPTY_RESPONSE` 时，若本轮最后一条 IM 来信之后最后一个成功的工具是 `im_send`，网关跳过提示。交给 `paAgentmsg` 的来信由其负责失败提示。
