@@ -1,0 +1,5 @@
+- insert:
+    - id: pa-imgateway-app
+      name: './src/dsh/plugin.ts'
+      config:
+        dataDir: !!js process.env.PA_DATA_DIR
