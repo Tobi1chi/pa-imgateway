@@ -14,7 +14,7 @@
 ![Status](https://img.shields.io/badge/Status-Default_Assembly-4150D6?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
 
-[Overview](https://github.com/Tobi1chi/DSH-OpenPA/blob/main/README.en.md) · [App Assembly](https://github.com/Tobi1chi/pa-app/blob/main/README.en.md) · [Module Docs](https://github.com/Tobi1chi/DSH-OpenPA/blob/main/docs/modules/pa-imgateway.md)
+[Overview](https://github.com/Tobi1chi/DSH-OpenPA/blob/main/README.en.md) · [App Assembly](https://github.com/Tobi1chi/DSH-OpenPA/blob/main/SERVER.en.md) · [Module Docs](https://github.com/Tobi1chi/DSH-OpenPA/blob/main/docs/modules/pa-imgateway.md)
 
 </div>
 
@@ -34,7 +34,7 @@ Connects Feishu/Lark, WeChat, Telegram, or WeCom channel adapters to DeepSeek Ha
 
 ## Installation & Pairing
 
-Build and register the plugin from the repository root:
+Build and register the plugin from `gateway/`:
 
 ```sh
 npm install --ignore-scripts
@@ -158,15 +158,7 @@ Inbound queues are partitioned by channel, account, conversation, and kind, deli
 
 ## Development & Testing
 
-Adapter tests expect an adjacent `gateway` directory. Clone the ecosystem repositories side-by-side with these directory names:
-
-```bash
-git clone https://github.com/Tobi1chi/pa-imgateway.git gateway
-git clone https://github.com/Tobi1chi/pa-imgateway-feishu.git feishu
-git clone https://github.com/Tobi1chi/pa-imgateway-weixin.git weixin
-git clone https://github.com/Tobi1chi/pa-imgateway-telegram.git telegram
-git clone https://github.com/Tobi1chi/pa-imgateway-wecom.git wecom
-```
+The five adapters are siblings of `gateway/` in this checkout. Run these commands in `gateway/`.
 
 Run unit tests, type checks, build, and integration tests:
 

@@ -14,7 +14,7 @@
 ![Status](https://img.shields.io/badge/Status-Default_Assembly-4150D6?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
 
-[文档总览](https://github.com/Tobi1chi/DSH-OpenPA) · [发行组装](https://github.com/Tobi1chi/pa-app) · [模块文档](https://github.com/Tobi1chi/DSH-OpenPA/blob/main/docs/modules/pa-imgateway.md)
+[文档总览](https://github.com/Tobi1chi/DSH-OpenPA) · [发行组装](https://github.com/Tobi1chi/DSH-OpenPA/blob/main/SERVER.md) · [模块文档](https://github.com/Tobi1chi/DSH-OpenPA/blob/main/docs/modules/pa-imgateway.md)
 
 </div>
 
@@ -34,7 +34,7 @@
 
 ## 安装与配对
 
-在仓库根目录构建并加载插件：
+在 `gateway/` 目录构建并加载插件：
 
 ```sh
 npm install --ignore-scripts
@@ -160,15 +160,7 @@ CLI 与插件共用 `$PA_DATA_DIR/pa-imgateway/gateway/gateway.sqlite`。未设�
 
 ## 开发与测试
 
-适配器测试需要读取相邻的 `gateway` 目录，各仓库按如下目录名并排放置：
-
-```bash
-git clone https://github.com/Tobi1chi/pa-imgateway.git gateway
-git clone https://github.com/Tobi1chi/pa-imgateway-feishu.git feishu
-git clone https://github.com/Tobi1chi/pa-imgateway-weixin.git weixin
-git clone https://github.com/Tobi1chi/pa-imgateway-telegram.git telegram
-git clone https://github.com/Tobi1chi/pa-imgateway-wecom.git wecom
-```
+五个适配器已和 `gateway/` 同仓。以下命令在 `gateway/` 中执行。
 
 运行单元测试、类型检查、构建与集成测试：
 
