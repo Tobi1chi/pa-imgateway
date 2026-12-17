@@ -46,7 +46,6 @@ class Dispatcher extends EventDispatcher {
 
 export class Connection {
   private readonly options: FeishuOptions;
-  private readonly handlers: Handlers;
   private readonly signal: AbortSignal;
   private readonly diagnostics: Diagnostics;
   private readonly dispatcher: EventDispatcher;
@@ -60,7 +59,6 @@ export class Connection {
 
   constructor(options: FeishuOptions, signal: AbortSignal, diagnostics: Diagnostics, handlers: Handlers) {
     this.options = options;
-    this.handlers = handlers;
     this.signal = signal;
     this.diagnostics = diagnostics;
     const durable = <T>(fn: () => T): T => {

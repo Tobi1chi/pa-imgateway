@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 export const maxBytes = 20_480;
 export const maxTextLength = 6_820;
 
@@ -9,7 +10,7 @@ function textEnd(value: string, start: number, bytes: number, length = maxTextLe
   let end = start;
   let size = 0;
   while (end < value.length) {
-    const cp = value.codePointAt(end)!;
+    const cp = value.codePointAt(end) ?? invariantFailure("Expected value.codePointAt");
     size += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
     const units = cp < 0x10000 ? 1 : 2;
     if (size > bytes || end - start + units > length) break;

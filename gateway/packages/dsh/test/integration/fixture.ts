@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { installModelSelection } from "@deepseek-ai/dsh-agent";
@@ -16,7 +17,7 @@ export const inject = ["paImGateway", "tools", "agents", "agentDefaultModel"];
 export async function apply(ctx: Context) {
   const loaderGate = Promise.withResolvers<void>();
   const mainId = SessionId("pa-main");
-  const platformDir = join(process.env.PA_DATA_DIR!, "fixture");
+  const platformDir = join((process.env.PA_DATA_DIR ?? invariantFailure("Expected process.env.PA_DATA_DIR")), "fixture");
   mkdirSync(platformDir, { recursive: true });
   // The platform survives a DSH restart and keeps assigning fresh message IDs.
   const counter = join(platformDir, "epoch");
@@ -145,7 +146,7 @@ export async function apply(ctx: Context) {
       case "subagent": {
         const id = SessionId("fixture-child");
         const { agent } = await ctx.agents.create({
-          sessionId: id, meta: { cwd: join(process.env.PA_DATA_DIR!, "workspace"), parentSession: mainId, origin: "subagent", delegationDepth: 1 },
+          sessionId: id, meta: { cwd: join((process.env.PA_DATA_DIR ?? invariantFailure("Expected process.env.PA_DATA_DIR")), "workspace"), parentSession: mainId, origin: "subagent", delegationDepth: 1 },
           agentOptions: ctx.agentDefaultModel.currentSelection(),
           setup(agentCtx) { installModelSelection(agentCtx); },
         });

@@ -1,10 +1,11 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import type { Options } from "./config.ts";
-import { address, Inbox } from "./inbox.ts";
+import { address, type Inbox } from "./inbox.ts";
 import { command, type IncomingFrame } from "./protocol.ts";
-import { Store } from "./store.ts";
+import type { Store } from "./store.ts";
 import { clip } from "./text.ts";
 import type { Button, OutboundMessage, SendResult } from "./types.ts";
-import { Delivery, failure, publicResult } from "./delivery.ts";
+import { type Delivery, failure, publicResult } from "./delivery.ts";
 
 // The bus limits application button IDs to 40 ASCII characters.
 export const placeholderKey = "__pa_wecom_card_placeholder_not_an_action__";
@@ -78,7 +79,7 @@ export class Cards {
   }
 
   receive(frame: IncomingFrame, received: number) {
-    const body = frame.body!;
+    const body = frame.body ?? invariantFailure("Expected frame.body");
     const data = body.event?.template_card_event ?? body.event;
     const buttonId = data?.event_key;
     const taskId = data?.task_id;

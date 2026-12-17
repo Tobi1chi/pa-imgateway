@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -205,7 +206,7 @@ export class Store {
     return this.run("UPDATE approval SET open=0 WHERE device=? AND key=? AND open=1", device, key).changes > 0;
   }
   waiting(device: string): number {
-    return this.get<{ n: number }>("SELECT COUNT(*) AS n FROM approval WHERE device=? AND open=1", device)!.n;
+    return (this.get<{ n: number }>("SELECT COUNT(*) AS n FROM approval WHERE device=? AND open=1", device) ?? invariantFailure("Expected this.get")).n;
   }
 
   // Pairing codes

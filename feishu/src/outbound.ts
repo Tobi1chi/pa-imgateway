@@ -1,5 +1,6 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { ApiError, asApiError, failure, IM, messagePath, type FeishuHttp } from "./http.ts";
+import { asApiError, failure, IM, messagePath, type FeishuHttp } from "./http.ts";
 import { obj, str } from "./inbound.ts";
 import { checkAttachment, upload, type Uploaded } from "./media.ts";
 import { fallbackText, postUpdate, renderOutbound } from "./render.ts";
@@ -136,7 +137,7 @@ export class Outbound {
     }
     for (const { part, index, state } of parts) {
       if (!state.message_id) {
-        const rendered = "render" in part ? part.render : JSON.parse(state.upload!) as Uploaded;
+        const rendered = "render" in part ? part.render : JSON.parse((state.upload ?? invariantFailure("Expected state.upload"))) as Uploaded;
         const result = await this.sendPart(key, index, plan, rendered);
         if (!result.ok) return result;
         ids.push(...result.messageIds);
@@ -247,7 +248,7 @@ export class Outbound {
           batch.active = batch.pending;
           batch.pending = undefined;
         }
-        result = await this.editOnce(id, batch.active!.message).catch(error =>
+        result = await this.editOnce(id, (batch.active ?? invariantFailure("Expected batch.active")).message).catch(error =>
           error instanceof RangeError ? failure("unsupported", error.message) : asApiError(error).result);
         if (result.ok || result.reason !== "unknown") break;
       }

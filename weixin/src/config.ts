@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -97,7 +98,7 @@ export function botAgent(raw: string): string {
   for (const token of raw.match(/\([^)]*\)|[^\s]+/g) ?? []) {
     if (/openclaw/i.test(token)) continue;
     if (/^[\w.-]{1,32}\/[\w.+-]{1,32}$/.test(token)) products.push(token);
-    else if (products.length && !products.at(-1)!.endsWith(")") &&
+    else if (products.length && !(products.at(-1) ?? invariantFailure("Expected products.at")).endsWith(")") &&
       /^\([\x20-\x27\x2a-\x7e]{1,64}\)$/.test(token)) products[products.length - 1] += " " + token;
     else continue;
     if (products.join(" ").length > 256) {

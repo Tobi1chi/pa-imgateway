@@ -234,7 +234,7 @@ export function sdkTransport(http: ReturnType<typeof transport>) {
 
 export class FeishuHttp {
   readonly client: Client;
-  readonly cache = new Map<string | Symbol, { value: unknown; expires: number }>();
+  readonly cache = new Map<string | symbol, { value: unknown; expires: number }>();
   readonly signal: AbortSignal;
   readonly stallMs: number;
   private readonly diagnostics?: Diagnostics;
@@ -364,11 +364,11 @@ export class FeishuHttp {
       source: "pa-imgateway-feishu",
       cache: {
         set: async (key, value, expires = Infinity) => {
-          this.cache.set(key, { value, expires });
+          this.cache.set(key.valueOf(), { value, expires });
           return true;
         },
         get: async key => {
-          const entry = this.cache.get(key);
+          const entry = this.cache.get(key.valueOf());
           if (entry && entry.expires > Date.now()) return entry.value;
           return undefined;
         },

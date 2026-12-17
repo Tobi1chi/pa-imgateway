@@ -93,7 +93,8 @@ test("文件：上传要令牌，只能取自己的文件，超限 413", async t
   assert.equal((await phone.upload(Buffer.from("x"), "text/plain", undefined, "forged")).status, 401);
   const uploaded = await phone.upload(PNG, "image/png", "截图 1.png");
   assert.equal(uploaded.status, 200);
-  const id = uploaded.body.id!;
+  const id = uploaded.body.id;
+  assert.ok(id != null);
   const url = `${phone.base}/pa-app/files/${id}`;
   const mine = await fetch(url, { headers: { authorization: `Bearer ${phone.token}` } });
   assert.equal(mine.status, 200);
@@ -130,7 +131,7 @@ test("出站附件可以按 id 下载", async t => {
     key: "doc", conversation: phone.id, text: "", attachments: [{ kind: "file", path: source, mime: "application/pdf", name: "报告.pdf" }],
   });
   assert(result.ok);
-  const [attachment] = phone.durable.get("deliver:doc")!.attachments;
+  const [attachment] = (phone.durable.get("deliver:doc") ?? assert.fail("Expected phone.durable.get")).attachments as { kind: string; id: string; name: string; size: number }[];
   assert.equal(attachment.kind, "file");
   assert.equal(attachment.name, "报告.pdf");
   assert.equal(attachment.size, 19);
@@ -155,7 +156,7 @@ test("头像：要令牌，没有文件 404，有 PNG 时返回图片并带版�
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("content-type"), "image/png");
   const welcome = await phone.connect();
-  assert.match(welcome.agent.avatarUrl, /^\/pa-app\/avatar\?v=\d+$/);
+  assert.match(welcome.agent?.avatarUrl ?? "", /^\/pa-app\/avatar\?v=\d+$/);
 });
 
 test("pa-app-pair 打印码和二维码内容，list / revoke 可用", async t => {

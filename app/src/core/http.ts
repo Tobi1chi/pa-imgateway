@@ -1,8 +1,9 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
-import { FileStore, TooLarge } from "./files.ts";
+import { type FileStore, TooLarge } from "./files.ts";
 import { parseDevice } from "./frames.ts";
 import { hashToken, newToken, normalizeCode } from "./pairing.ts";
 import type { Store } from "./store.ts";
@@ -131,7 +132,7 @@ export function httpRoutes(options: HttpOptions): WebRoute[] {
         options.logger?.warn(`手机「${device.name}」已配对，但没写进网关绑定；它第一次发消息时网关会给出配对码。`);
       }
       options.logger?.info(`手机「${device.name}」（${device.platform}）配对成功。`);
-      options.paired(store.device(device.id)!);
+      options.paired((store.device(device.id) ?? invariantFailure("Expected store.device")));
       json(res, 200, { token, agent: await agent() });
     }),
   };

@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -79,7 +80,7 @@ export class Store {
     if (/^[A-Za-z0-9_.-]{1,62}$/.test(id)) return `p:${id}`;
     const button = JSON.stringify(id);
     this.db.prepare("INSERT OR IGNORE INTO callback_buttons (bot, button) VALUES (?, ?)").run(bot, button);
-    const row = this.db.prepare("SELECT number FROM callback_buttons WHERE bot = ? AND button = ?").get(bot, button)!;
+    const row = this.db.prepare("SELECT number FROM callback_buttons WHERE bot = ? AND button = ?").get(bot, button) ?? invariantFailure("Expected this.db.prepare");
     return `m:${Number(row.number).toString(36)}`;
   }
 
@@ -126,7 +127,7 @@ export class Store {
 
   claim(bot: string, conversation: string, key: string, index: number): Piece | undefined {
     return this.transaction(() => {
-      const plan = this.ledger(bot, conversation, key)!;
+      const plan = this.ledger(bot, conversation, key) ?? invariantFailure("Expected this.ledger");
       if (plan.some(slot => slot.state === "unknown" || slot.state === "in-flight")
         || plan[index]?.state !== "pending") return;
       plan[index].state = "in-flight";
@@ -140,14 +141,14 @@ export class Store {
     outcome: SentMessage | Piece[] | "pending" | "unknown",
   ) {
     this.transaction(() => {
-      const plan = this.ledger(bot, conversation, key)!;
+      const plan = this.ledger(bot, conversation, key) ?? invariantFailure("Expected this.ledger");
       if (Array.isArray(outcome)) {
         plan.splice(index, 1, ...outcome.map(piece => ({ piece, state: "pending" } satisfies LedgerPiece)));
       } else if (typeof outcome === "string") {
         plan[index].state = outcome;
       } else {
         plan[index] = { ...plan[index], state: "sent", sent: outcome };
-        const root = plan[0].sent!.id;
+        const root = (plan[0].sent ?? invariantFailure("Expected plan")).id;
         const group = this.group(bot, conversation, root) ?? [];
         group.push(outcome);
         this.saveGroup(bot, conversation, group);

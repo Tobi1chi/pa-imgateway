@@ -17,7 +17,7 @@ async function start(t: Parameters<typeof fixtureDir>[0], adapters?: ChannelAdap
   const backend = await fakeBackend(t);
   const dataDir = fixtureDir(t);
   backend.login(dataDir);
-  let updates: object[] = [{ ret: 0, msgs: [sampleMessage("10", "你好")], get_updates_buf: "first" }];
+  const updates: object[] = [{ ret: 0, msgs: [sampleMessage("10", "你好")], get_updates_buf: "first" }];
   backend.on("getupdates", () => updates.shift() ?? { ret: 0 });
   const adapter = createWeixinAdapter({ dataDir, config: backend.config });
   adapters?.push(adapter);
@@ -189,9 +189,7 @@ test("文字拆条、并发同 key 共用结果、续发跳过已确认条，cli
   const backend = await fakeBackend(t);
   const dataDir = fixtureDir(t);
   backend.login(dataDir);
-  let delivered = false;
-  backend.on("getupdates", () => delivered ? { ret: 0 } :
-    (delivered = true, { msgs: [sampleMessage("1", "你好")] }));
+  backend.deliverOnce(sampleMessage("1", "你好"));
   const adapter = createWeixinAdapter({ dataDir, config: { ...backend.config, maxTextLength: 8, partIntervalMs: 5 } });
   t.after(() => adapter.stop());
   const events = createSink();
@@ -291,8 +289,7 @@ test("输入状态复用 ticket、五秒内节流、到期或发送完清除", a
   const backend = await fakeBackend(t);
   const dataDir = fixtureDir(t);
   backend.login(dataDir);
-  let supplied = false;
-  backend.on("getupdates", () => supplied ? { ret: 0 } : (supplied = true, { msgs: [sampleMessage("1", "你好")] }));
+  backend.deliverOnce(sampleMessage("1", "你好"));
   backend.on("getconfig", () => ({ ret: 0, typing_ticket: "fixture-typing" }));
   backend.on("sendmessage", () => ({ ret: 0, message_id: "ok" }));
   let now = 1_800_000_000_000;
@@ -301,15 +298,15 @@ test("输入状态复用 ticket、五秒内节流、到期或发送完清除", a
   const events = createSink();
   await adapter.start(events.sink);
   await until(() => events.messages.length === 1);
-  await Promise.all([adapter.typing!("alice"), adapter.typing!("alice")]);
+  await Promise.all([adapter.typing("alice"), adapter.typing("alice")]);
   assert.equal(backend.seen("getconfig").length, 1);
   assert.deepEqual(backend.seen("sendtyping").map((call) => call.body.status), [1]);
   assert.ok((await adapter.send({ key: "typing", text: "完成", conversation: "alice" })).ok);
   assert.deepEqual(backend.seen("sendtyping").map((call) => call.body.status), [1, 2]);
-  await adapter.typing!("alice");
+  await adapter.typing("alice");
   assert.equal(backend.seen("sendtyping").length, 2);
   now += 5_001;
-  await adapter.typing!("alice");
+  await adapter.typing("alice");
   assert.ok((await adapter.send({ key: "typing", text: "完成", conversation: "alice" })).ok);
   assert.deepEqual(backend.seen("sendtyping").map((call) => call.body.status), [1, 2, 1]);
   await until(() => backend.seen("sendtyping").length === 4);

@@ -1,8 +1,8 @@
 import type { Options } from "./config.ts";
-import { Delivery, failure, publicResult, stopped, type AttemptResult } from "./delivery.ts";
-import { messageError, Outbox, outboundId, passiveTarget, sendPlanId, type Plan } from "./outbox.ts";
+import { type Delivery, failure, publicResult, stopped, type AttemptResult } from "./delivery.ts";
+import { messageError, type Outbox, outboundId, passiveTarget, sendPlanId, type Plan } from "./outbox.ts";
 import { destination, streamBody } from "./protocol.ts";
-import { day, Store, type ReplyTarget } from "./store.ts";
+import { day, type Store, type ReplyTarget } from "./store.ts";
 import { partialText } from "./text.ts";
 import type { OutboundMessage, SendResult } from "./types.ts";
 import { passiveRejections } from "./wire.ts";
@@ -318,8 +318,7 @@ export class Streams {
     if (!this.retire(stream)) return;
     const content = note === stoppedNote && stream.placeholder ? note :
       partialText(stream.text, "\n\n" + note);
-    let result: AttemptResult;
-    result = await this.delivery.frame(stream.conversation, streamBody(stream.id, true, content), {
+    const result: AttemptResult = await this.delivery.frame(stream.conversation, streamBody(stream.id, true, content), {
       reqId: stream.target.reqId, waitMax: 0, beforeWrite: () => Date.now() < stream.expires,
     });
     if (!result.ok && !this.stopping) this.options.log("warn", "企业微信流式回复的自动收尾未获确认。");

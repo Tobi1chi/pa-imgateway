@@ -162,10 +162,10 @@ test("相册跨批合并，夹在中间的消息处理完才一起确认", async
 test("翻译转发、隐藏链接、匿名管理员、群话题、提及和各种用户内容", async t => {
   const { api, adapter } = await fixture(t);
   const anonymous = { id: -4, type: "channel" as const, title: "管理员" };
-  const topic = { ...update(1, { chat: group, text: undefined,
+  const topic = { ...(update(1, { chat: group, text: undefined,
     forum_topic_created: { name: "话题", icon_color: 7322096 },
-  }).message!, reply_to_message: undefined };
-  const botReply = { ...update(2).message!, from: bot, reply_to_message: undefined };
+  }).message ?? assert.fail("Expected update")), reply_to_message: undefined };
+  const botReply = { ...(update(2).message ?? assert.fail("Expected update")), from: bot, reply_to_message: undefined };
   api.add(
     update(20, {
       chat: group, from: bot, sender_chat: anonymous, is_topic_message: true, message_thread_id: 55,
@@ -190,7 +190,7 @@ test("翻译转发、隐藏链接、匿名管理员、群话题、提及和各�
     update(29, { text: undefined }),
     update(30, { from: bot }),
     update(31, { from: { ...bot, id: 777 } }),
-    { update_id: 32, edited_message: { ...update(32).message!, edit_date: 1 } },
+    { update_id: 32, edited_message: { ...(update(32).message ?? assert.fail("Expected update")), edit_date: 1 } },
   );
   const channel = adapter();
   const input = sink();
@@ -345,7 +345,8 @@ test("持久化按钮映射跨重启还原，陌生数据立即提示失效", as
   assert.deepEqual(buttons.map((button: { style?: string }) => button.style), ["primary", "danger", undefined]);
   await initial.stop();
 
-  const topic = update(79, { chat: group, is_topic_message: true, message_thread_id: 50 }).message!;
+  const topic = update(79, { chat: group, is_topic_message: true, message_thread_id: 50 }).message;
+  assert.ok(topic != null);
   api.add(callback(90, buttons[0].callback_data, topic), callback(91, buttons[1].callback_data, topic),
     callback(92, buttons[2].callback_data), callback(93, "m:zzzz"));
   const after = adapter();
@@ -380,7 +381,7 @@ test("慢按钮回执和 typing 超过旧超时也能完成，轮询继续投递
   });
   api.add(callback(1, "p:accept"), update(2, { text: "按钮答复等待时收到的消息" }));
   await channel.start(input.consumer);
-  const typing = channel.typing!("72");
+  const typing = channel.typing("72");
   await eventually(() => input.messages.length === 1 && input.actions.length === 1);
   assert.equal(input.messages[0].text, "按钮答复等待时收到的消息");
   assert.equal(typingDelivered, false);
@@ -489,8 +490,8 @@ test("无效 token、401、404 进入 needs-login，保密诊断不再轮询", a
     await eventually(() => input.states.length);
     const state = input.states[0];
     assert.equal(state.status, "needs-login");
-    assert.match(state.detail!, /BotFather.*config.json.*重启/);
-    assert(!state.detail!.includes(config.token));
+    assert.match((state.detail ?? assert.fail("Expected state.detail")), /BotFather.*config.json.*重启/);
+    assert(!(state.detail ?? assert.fail("Expected state.detail")).includes(config.token));
     await channel.stop();
   }
   assert.equal(api.log("getMe").length, 2);

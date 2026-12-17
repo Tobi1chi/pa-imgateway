@@ -1,9 +1,9 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { Options } from "./config.ts";
 import { command, destination } from "./protocol.ts";
-import { minute, Store } from "./store.ts";
+import { minute, type Store } from "./store.ts";
 import type { SendResult } from "./types.ts";
-import { authCodes, Wire, WireError } from "./wire.ts";
+import { authCodes, type Wire, WireError } from "./wire.ts";
 
 export type Failure = Extract<SendResult, { ok: false }>;
 export type AttemptResult = { ok: true } | (Failure & { code?: number; written?: boolean });

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createAppAdapter, gatewayBinder, gatewayDirectory, type ChannelAdapter } from "../src/core/index.ts";
@@ -17,9 +16,8 @@ type CreateHost = (options: {
 }) => GatewayHost;
 
 const core = new URL("../../gateway/packages/core/src/index.ts", import.meta.url);
-const available = await access(core).then(() => true, () => false);
 
-test("和真实网关联调：配对即绑定为主人，消息双向走通", { skip: available ? false : "找不到相邻的 gateway 源码" }, async t => {
+test("和真实网关联调：配对即绑定为主人，消息双向走通", async t => {
   const { createChannelHost } = await import(core.href) as { createChannelHost: CreateHost };
   const f = await fixture(t);
   const followups: Array<{ id: string; text: string; channel: string }> = [];
@@ -57,7 +55,7 @@ test("和真实网关联调：配对即绑定为主人，消息双向走通", { 
     await eventually(() => followups.length === 1);
     assert.equal(followups[0].text, "帮我订下午那班");
     assert.equal(followups[0].channel, "app");
-    assert(!phone.frames.some(frame => frame.t === "deliver" && /还没绑定/.test(frame.text)), "已配对的手机不应再收到网关配对码");
+    assert(!phone.frames.some(frame => frame.t === "deliver" && /还没绑定/.test(frame.text ?? "")), "已配对的手机不应再收到网关配对码");
 
     // Offline phone: the channel reports reconnecting, the gateway keeps the message queued.
     await phone.disconnect();

@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { createChannelHost } from "../src/index.ts";
 import { FakeAdapter, FakePlatform } from "../../conformance/src/fake.ts";
 
@@ -10,7 +11,7 @@ const adapter = new FakeAdapter(platform, { idempotentSend: idempotent === "true
 const send = adapter.send.bind(adapter);
 adapter.send = async m => {
   if (m.key !== "crash") return send(m);
-  process.send!("in-send");
+  (process.send ?? invariantFailure("Expected process.send")).bind(process)("in-send");
   return new Promise(() => {});
 };
 host.register(adapter);
@@ -22,7 +23,7 @@ setInterval(() => {}, 1000);
 if (idempotent === "inbound") {
   await platform.injectText("落库以后杀进程");
   await platform.injectText("紧接着的第二条");
-  process.send!("in-followup");
+  (process.send ?? invariantFailure("Expected process.send")).bind(process)("in-followup");
 } else {
   await host.deliver({ key: "crash", text: "崩溃中", urgent: false });
 }

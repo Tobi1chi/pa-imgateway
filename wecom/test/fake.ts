@@ -3,7 +3,7 @@ import { createCipheriv, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { createServer, type IncomingMessage as Request, type ServerResponse } from "node:http";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket, WebSocketServer } from "ws";
@@ -13,7 +13,11 @@ import { createWeComAdapter, type ChannelSink, type InboundAction, type InboundM
 interface Frame {
   cmd: string;
   headers: { req_id: string };
-  body: Record<string, any>;
+  body: Record<string, unknown> & {
+    base64_data: string; userids: string[]; bot_id?: string; stream: { id: string; content: string; finish: boolean }
+    markdown: { content: string }; text: { content: string }
+    template_card: { main_title: { title: string }; sub_title_text: string; task_id: string; button_list: { key: string; text: string; style: number }[] }
+  };
 }
 
 interface Behavior { code?: number; message?: string; body?: object; delay?: number; drop?: boolean; close?: boolean }
@@ -47,7 +51,7 @@ export async function fakeServer(t: TestContext) {
   const sockets: WebSocket[] = [];
   let closed = 0;
   let httpHandler = (_: Request, response: ServerResponse) => { response.writeHead(404).end(); };
-  let handler: (frame: Frame, socket: WebSocket) => Behavior | void = () => {};
+  let handler: (frame: Frame, socket: WebSocket) => Behavior | undefined = () => undefined;
   const server = createServer((req, res) => httpHandler(req, res));
   const ws = new WebSocketServer({ server });
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -56,7 +60,7 @@ export async function fakeServer(t: TestContext) {
     socket.on("close", () => { closed++; });
     socket.on("message", bytes => {
       const frame = JSON.parse(bytes.toString()) as Frame;
-      frames.push(frame.cmd === "aibot_subscribe" ? { ...frame, body: { bot_id: frame.body.bot_id } } : frame);
+      frames.push(frame.cmd === "aibot_subscribe" ? { ...frame, body: { bot_id: frame.body.bot_id } as Frame["body"] } : frame);
       const behavior = handler(frame, socket) ?? {};
       if (behavior.close) {
         socket.terminate();

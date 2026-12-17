@@ -1,11 +1,12 @@
 #!/usr/bin/env node
+import { fail as invariantFailure } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { defaultDataDir } from "../src/config.ts";
-import { createWeComAdapter, loadConfig, type Attachment, type ChannelAdapter, type ChannelSink,
+import { createWeComAdapter, loadConfig, type Attachment, type ChannelSink,
   type InboundMessage, type OutboundMessage, type SendResult, type WeComAdapterOptions } from "../src/index.ts";
 
 function init(dir: string) {
@@ -72,7 +73,7 @@ function showFailure(result: SendResult) {
   return result;
 }
 
-async function demoMessage(adapter: ChannelAdapter, m: InboundMessage, signal: AbortSignal, dir: string) {
+async function demoMessage(adapter: ReturnType<typeof createWeComAdapter>, m: InboundMessage, signal: AbortSignal, dir: string) {
   const conversation = m.conversation;
   const reply = (text: string, extra?: Partial<OutboundMessage>) =>
     adapter.send({ conversation, replyTo: m.id, key: randomUUID(), text, ...extra }).then(showFailure);
@@ -88,14 +89,14 @@ async function demoMessage(adapter: ChannelAdapter, m: InboundMessage, signal: A
       const parts = ["我来试着把", "我来试着把这句话", "我来试着把这句话一点点写出来。"];
       const first = await adapter.send({ conversation, replyTo: m.id, key, text: "我来试着", partial: true });
       if (!first.ok) {
-        if (first.reason === "unsupported") await reply(parts.at(-1)!, { key });
+        if (first.reason === "unsupported") await reply((parts.at(-1) ?? invariantFailure("Expected parts.at")), { key });
         else showFailure(first);
         break;
       }
       const id = first.messageIds[0];
       for (const [index, part] of parts.entries()) {
         await delay(1_100, undefined, { signal });
-        showFailure(await adapter.edit!(conversation, id, { conversation, key: randomUUID(), text: part,
+        showFailure(await adapter.edit(conversation, id, { conversation, key: randomUUID(), text: part,
           partial: index < parts.length - 1 }));
       }
       break;
@@ -112,7 +113,7 @@ async function demoMessage(adapter: ChannelAdapter, m: InboundMessage, signal: A
       }).catch(() => {});
       break;
     case "慢":
-      await adapter.typing!(conversation);
+      await adapter.typing(conversation);
       await delay(3_500, undefined, { signal });
       await reply("让你久等了，已经处理好。");
       break;
@@ -154,7 +155,7 @@ async function tryIt(options: WeComAdapterOptions) {
         if (a.senderId !== owner) return;
         console.log(`[${a.conversation}] 你点了 ${a.buttonId}`);
         const text = a.buttonId === "yes" ? "收到，我们继续。" : "好，那就先到这里。";
-        await adapter.edit!(a.conversation, a.messageId, { conversation: a.conversation, key: randomUUID(), text });
+        await adapter.edit(a.conversation, a.messageId, { conversation: a.conversation, key: randomUUID(), text });
         showFailure(await adapter.send({ conversation: a.conversation, key: randomUUID(), text }));
       },
     };

@@ -12,7 +12,7 @@ export { loadFeishuConfig } from "./config.ts";
 export { renderOutbound } from "./render.ts";
 export type * from "./types.ts";
 
-export function createFeishuAdapter(opts: FeishuOptions): ChannelAdapter {
+export function createFeishuAdapter(opts: FeishuOptions): ChannelAdapter & Required<Pick<ChannelAdapter, "typing" | "edit">> {
   const options = { ...opts, config: { ...opts.config } };
   const { config, dataDir, log, timeouts } = options;
   const account = config.account ?? config.appId;

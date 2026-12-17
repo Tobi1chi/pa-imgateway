@@ -10,7 +10,7 @@ export type * from "./types.ts";
 
 type State = Parameters<ChannelSink["state"]>[0];
 
-export function createTelegramAdapter(options: TelegramAdapterOptions): ChannelAdapter & { id: "telegram" } {
+export function createTelegramAdapter(options: TelegramAdapterOptions): ChannelAdapter & Required<Pick<ChannelAdapter, "typing" | "edit">> & { id: "telegram" } {
   const tokenOk = validToken(options.config.token);
   const scope = tokenOk ? options.config.token.split(":", 1)[0] : "";
   const login = loginDetail(options.stateDir);
@@ -37,7 +37,8 @@ export function createTelegramAdapter(options: TelegramAdapterOptions): ChannelA
 
     const store = () => {
       try {
-        return database ??= new Store(options.stateDir);
+        database ??= new Store(options.stateDir);
+        return database;
       } catch {
         throw new StateStoreError();
       }

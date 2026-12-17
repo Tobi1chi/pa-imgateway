@@ -92,7 +92,7 @@ export function recordingSink() {
 }
 
 // A frame from the host, loosely typed for assertions.
-export type Frame = Record<string, any> & { t: string };
+export type Frame = Record<string, unknown> & { t: string; clientId?: string; key?: string; seq?: number; text?: string; at?: string; agent?: { name: string; avatarUrl: string }; attachments?: object[] };
 
 /** A phone as the protocol describes it: pairs over HTTP, then speaks JSON frames over a real WebSocket. */
 export class FakePhone {
@@ -151,6 +151,7 @@ export class FakePhone {
           resolve(frame);
           for (const pending of this.pending.values()) ws.send(JSON.stringify(pending));
         } else if (frame.t === "accepted") {
+          assert.ok(frame.clientId);
           this.accepted.add(frame.clientId);
           this.pending.delete(frame.clientId);
         } else if (frame.t === "ping" && this.answerPings) {
@@ -174,8 +175,9 @@ export class FakePhone {
 
   /** Queues a frame until the host accepts it; resent after every reconnect. */
   submit(frame: Frame) {
+    assert.ok(frame.clientId);
     this.pending.set(frame.clientId, frame);
-    if (this.connected) this.ws!.send(JSON.stringify(frame));
+    if (this.connected) (this.ws ?? assert.fail("Expected this.ws")).send(JSON.stringify(frame));
   }
   message(text: string, extra: Partial<Frame> = {}, clientId = randomUUID()) {
     this.submit({ t: "message", clientId, text, ...extra });
@@ -187,7 +189,7 @@ export class FakePhone {
   }
   resend(clientId: string, frame: Frame) {
     this.pending.set(clientId, frame);
-    if (this.connected) this.ws!.send(JSON.stringify(frame));
+    if (this.connected) (this.ws ?? assert.fail("Expected this.ws")).send(JSON.stringify(frame));
   }
 
   async upload(bytes: Buffer, mime: string, name?: string, token = this.token) {

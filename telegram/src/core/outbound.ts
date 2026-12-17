@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { basename } from "node:path";
@@ -273,7 +274,7 @@ export class Sender {
     if (stored?.some(slot => slot.state === "unknown" || slot.state === "in-flight")) {
       return failure("unknown", unknownSend);
     }
-    if (stored?.every(slot => slot.state === "sent")) return success(stored.map(slot => slot.sent!.id));
+    if (stored?.every(slot => slot.state === "sent")) return success(stored.map(slot => (slot.sent ?? invariantFailure("Expected slot.sent")).id));
     if (!this.options.authorized()) {
       return this.partial(this.explain(new ApiError(401)), stored?.filter(slot => slot.state === "sent").length ?? 0,
         stored?.length ?? 0);
@@ -295,10 +296,10 @@ export class Sender {
     this.signal.throwIfAborted();
 
     for (;;) {
-      const plan = read()!;
+      const plan = read() ?? invariantFailure("Expected read");
       if (plan.some(slot => slot.state === "unknown" || slot.state === "in-flight")) return failure("unknown", unknownSend);
       const index = plan.findIndex(slot => slot.state === "pending");
-      if (index < 0) return success(plan.map(slot => slot.sent!.id));
+      if (index < 0) return success(plan.map(slot => (slot.sent ?? invariantFailure("Expected slot.sent")).id));
       this.signal.throwIfAborted();
       const piece = store.claim(bot, chat.key, message.key, index);
       if (!piece) continue;
@@ -418,22 +419,22 @@ export class Sender {
         if (remaining > 0) await delay(remaining, this.signal);
         await this.serial(chat, async () => {
           this.signal.throwIfAborted();
-          const batch = this.edits.get(key)!;
+          const batch = this.edits.get(key) ?? invariantFailure("Expected this.edits.get");
           this.edits.delete(key);
           this.lastEdit.delete(key);
           this.lastEdit.set(key, Date.now());
-          if (this.lastEdit.size > 10_000) this.lastEdit.delete(this.lastEdit.keys().next().value!);
+          if (this.lastEdit.size > 10_000) this.lastEdit.delete((this.lastEdit.keys().next().value ?? invariantFailure("Expected this.lastEdit.keys")));
           let result: SendResult;
           try {
             result = await this.editSerial(chat, id, batch.message);
           } catch (error) {
             result = this.explain(error);
           }
-          batch.waiters.forEach(resolve => resolve(result));
+          batch.waiters.forEach(resolve => { resolve(result); });
         });
       }
     } catch {
-      this.edits.get(key)?.waiters.forEach(resolve => resolve(failure("unknown", "Telegram 通道已停止。")));
+      this.edits.get(key)?.waiters.forEach(resolve => { resolve(failure("unknown", "Telegram 通道已停止。")); });
       this.edits.delete(key);
     } finally {
       this.editWorkers.delete(key);
@@ -488,7 +489,7 @@ export class Sender {
     }
 
     while (editable.length > plan.length) {
-      const excess = editable.at(-1)!;
+      const excess = editable.at(-1) ?? invariantFailure("Expected editable.at");
       try {
         await this.call(chat, (api, signal) => api.deleteMessage({ ...params(chat), message_id: Number(excess.id) }, signal));
       } catch (error) {

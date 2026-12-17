@@ -75,7 +75,7 @@ function freshAttempt(requests: Request[], firstSocket?: number) {
 
 async function warm(http: FeishuHttp, server: FakeFeishu) {
   await http.request("GET", bot);
-  return server.requests.at(-1)!.socketId;
+  return (server.requests.at(-1) ?? assert.fail("Expected server.requests.at")).socketId;
 }
 
 for (const secure of [false, true]) {
@@ -94,7 +94,8 @@ for (const secure of [false, true]) {
 
     for (const drop of ["before", "after"] as const) {
       const [anchor] = success(await adapter.send(output("warm-" + drop)));
-      const recent = server.requests.findLast(req => req.path === messages)!;
+      const recent = server.requests.findLast(req => req.path === messages);
+      assert.ok(recent != null);
       const target = drop === "after" ? messagePath(anchor) + "/reply" : messages;
       const before = server.requests.length;
       const published = server.published.length;
@@ -127,7 +128,7 @@ for (const secure of [false, true]) {
     for (const retryFault of [{ drop: "before" }, { status: 429 }] as Fault[]) {
       const kind = retryFault?.status ? "rate-limited" : "unknown";
       success(await adapter.send(output("warm-" + kind)));
-      const firstSocket = server.requests.findLast(req => req.path === messages)!.socketId;
+      const firstSocket = (server.requests.findLast(req => req.path === messages) ?? assert.fail("Expected server.requests.findLast")).socketId;
       const before = server.requests.length;
       const pending = output(kind);
       server.fault = req => req.path !== messages ? undefined : req.socketId === firstSocket ? { drop: "after" } : retryFault;

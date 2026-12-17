@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer as createSecureServer, type ServerOptions } from "node:https";
 import type { Socket } from "node:net";
@@ -255,7 +256,7 @@ export class FakeFeishu {
     this.requests.push(request);
     const fault = this.fault?.(request);
     if (fault?.pause) await delay(fault.pause);
-    if (fault?.drop === "before") return req.socket.destroy(), undefined;
+    if (fault?.drop === "before") { req.socket.destroy(); return; }
     if (fault?.drop === "responding" || fault?.drop === "information") {
       if (fault.drop === "information") res.writeEarlyHints({ link: "</asset>; rel=preload" });
       else res.writeHead(200, { "Content-Type": "application/json" }).write('{"code":');
@@ -330,7 +331,7 @@ export class FakeFeishu {
       return;
     }
     if (sub?.startsWith("resources/")) {
-      if (fault?.drop === "after") return req.socket.destroy(), undefined;
+      if (fault?.drop === "after") { req.socket.destroy(); return; }
       const resource = this.resources.get(decodeURIComponent(sub.slice("resources/".length)));
       if (!resource) {
         json(res, { code: 234001, msg: "fake missing resource" }, 404);
@@ -376,7 +377,7 @@ export class FakeFeishu {
       return;
     }
     if (!sub && (method === "PUT" || method === "PATCH") && this.messages.has(target)) {
-      const m = this.messages.get(target)!;
+      const m = this.messages.get(target) ?? invariantFailure("Expected this.messages.get");
       if (method === "PUT" && m.editCount >= 20) {
         json(res, { code: 230099, msg: "fake edit limit" }, 400);
         return;

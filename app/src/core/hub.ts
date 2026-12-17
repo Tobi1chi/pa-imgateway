@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
@@ -151,7 +152,7 @@ export class Hub {
     // A phone that remembers more than the host has (state reset) keeps its ordering.
     this.store.raiseSeq(found.id, hello.lastSeq);
     this.acknowledge(found.id, hello.lastSeq);
-    const device = this.store.device(found.id)!;
+    const device = this.store.device(found.id) ?? invariantFailure("Expected this.store.device");
     const connection: Connection = { ws, device, tokenHash, remote, lastIn: now, lastPing: 0, ready: false, chain: Promise.resolve() };
     this.live.set(device.id, connection);
     void this.options.agent().then(agent => {
@@ -211,7 +212,7 @@ export class Hub {
       const row = this.store.file(device.id, item.id);
       if (!row) { missing++; continue; }
       attachments.push({ kind: item.kind, path: row.path, mime: row.mime === "application/octet-stream" ? item.mime : row.mime,
-        ...(item.name ?? row.name ? { name: item.name ?? row.name! } : {}) });
+        ...(item.name ?? row.name ? { name: item.name ?? row.name ?? undefined } : {}) });
     }
     const notice = missing ? (missing === 1 ? "（有个附件没找到，可能没传上来。）" : `（有 ${missing} 个附件没找到，可能没传上来。）`) : "";
     const text = [frame.text, notice].filter(Boolean).join("\n\n");
@@ -258,8 +259,8 @@ export class Hub {
       return frames.map((_, index) => first + index);
     });
     const connection = this.live.get(deviceId);
-    if (connection?.ready) frames.forEach((frame, index) => this.write(connection.ws, { ...frame, seq: seqs[index] }));
-    return seqs.at(-1)!;
+    if (connection?.ready) frames.forEach((frame, index) => { this.write(connection.ws, { ...frame, seq: seqs[index] }); });
+    return (seqs.at(-1) ?? invariantFailure("Expected seqs.at"));
   }
 
   private badge(deviceId: string) {

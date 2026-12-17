@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { InputFile } from "grammy";
 import { TelegramTransport } from "../src/core/transport.ts";
-import { eventually, fakeConnect, fakeSocks, fakeTcp, fixture, ok, outgoing, reject, sink, untilClosed, update } from "./fake.ts";
+import { eventually, fakeConnect, fakeSocks, fakeTcp, fixture, outgoing, reject, sink, untilClosed, update } from "./fake.ts";
 
 test("直连、HTTP CONNECT 和 SOCKS5 复用幂等请求，发新消息时各用新连接", async t => {
   const { api, config, directory } = await fixture(t);
@@ -60,7 +60,7 @@ test("适配器 stop 关闭空闲池，再 start 可以建立新连接", async t
   const { api, adapter } = await fixture(t);
   const proxy = await fakeConnect(t, api.port);
   const channel = adapter({ proxy: `http://127.0.0.1:${proxy.port}` });
-  await channel.typing!("72");
+  await channel.typing("72");
   const first = api.log("sendChatAction")[0].socketId;
   assert.equal(api.openSockets, 1);
   await channel.stop();
@@ -75,28 +75,28 @@ test("幂等编辑只在连接断开时换新连接重试一次", async t => {
   const { api, adapter } = await fixture(t);
   const proxy = await fakeConnect(t, api.port);
   const channel = adapter({ proxy: `http://127.0.0.1:${proxy.port}`, requestTimeoutMs: 180 });
-  await channel.typing!("72");
+  await channel.typing("72");
   api.hooks.set("editMessageText", (call, res) => {
     if (api.log("editMessageText").length === 1) res.destroy();
     else return api.respond(call, res);
   });
-  assert((await channel.edit!("72", "3", outgoing("reset", "重置后恢复"))).ok);
+  assert((await channel.edit("72", "3", outgoing("reset", "重置后恢复"))).ok);
   const [first, retry] = api.log("editMessageText");
   assert.equal(first.socketId, api.log("sendChatAction")[0].socketId);
   assert.notEqual(first.socketId, retry.socketId);
 
   api.hooks.set("editMessageText", (_call, res) => { res.destroy(); });
-  const resets = await channel.edit!("72", "3", outgoing("always-reset", "持续断开"));
+  const resets = await channel.edit("72", "3", outgoing("always-reset", "持续断开"));
   assert(!resets.ok && resets.reason === "unknown");
   assert.equal(api.log("editMessageText").length, 4);
 
   api.hooks.set("editMessageText", (_call, res) => reject(res, 502, "bad gateway"));
-  const httpFailure = await channel.edit!("72", "3", outgoing("http-failure", "服务端错误"));
+  const httpFailure = await channel.edit("72", "3", outgoing("http-failure", "服务端错误"));
   assert(!httpFailure.ok && httpFailure.reason === "unknown");
   assert.equal(api.log("editMessageText").length, 5);
 
   api.hooks.set("editMessageText", (_call, res) => untilClosed(res));
-  const timeout = await channel.edit!("72", "3", outgoing("timeout", "超时"));
+  const timeout = await channel.edit("72", "3", outgoing("timeout", "超时"));
   assert(!timeout.ok && timeout.reason === "unknown");
   assert.equal(api.log("editMessageText").length, 6);
 });

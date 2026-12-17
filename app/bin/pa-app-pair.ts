@@ -17,9 +17,10 @@ function qr(text: string): Promise<string> {
 }
 
 async function main(): Promise<number> {
-  let parsed;
+  const parse = () => parseArgs({ options: { "data-dir": { type: "string" }, host: { type: "string" }, help: { type: "boolean", short: "h" } }, allowPositionals: true });
+  let parsed: ReturnType<typeof parse>;
   try {
-    parsed = parseArgs({ options: { "data-dir": { type: "string" }, host: { type: "string" }, help: { type: "boolean", short: "h" } }, allowPositionals: true });
+    parsed = parse();
   } catch {
     console.error(usage);
     return 1;

@@ -1,8 +1,9 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Options } from "./config.ts";
 import { download, type MediaSource } from "./media.ts";
 import type { Content, Incoming, IncomingFrame } from "./protocol.ts";
-import { Store, type InboxRow } from "./store.ts";
+import type { Store, InboxRow } from "./store.ts";
 import { stripMention } from "./text.ts";
 import type { ChannelSink, InboundAction, InboundMessage } from "./types.ts";
 
@@ -70,7 +71,7 @@ export class Inbox {
   }
 
   receive(frame: IncomingFrame, received: number) {
-    const body = frame.body!;
+    const body = frame.body ?? invariantFailure("Expected frame.body");
     if (body.compat_info != null) {
       this.options.log("info", "已忽略企业微信的兼容性消息。");
       return;

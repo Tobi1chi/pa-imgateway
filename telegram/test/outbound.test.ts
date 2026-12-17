@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { renderMarkdown, splitClassic } from "../src/core/markdown.ts";
 import { Store } from "../src/core/store.ts";
-import { eventually, fixture, ok, outgoing, reject, sink, untilClosed } from "./fake.ts";
+import { eventually, fixture, outgoing, reject, sink, untilClosed } from "./fake.ts";
 
 test("经典 Markdown 保留字面文字、格式和 UTF-16 偏移，并对齐中日韩字符", () => {
   const source = [
@@ -36,9 +36,9 @@ test("经典 Markdown 保留字面文字、格式和 UTF-16 偏移，并对齐�
   ].join("\n");
   const { classic, rich } = renderMarkdown(source);
   assert.match(classic.text, /😀 粗体 斜体 删除 a_b \$5 <tag> my_file\.txt \*\*未闭合/);
-  assert.match(classic.text, /☑ 完成\n  • 子项\n☐ 未完成/);
+  assert.match(classic.text, /☑ 完成\n {2}• 子项\n☐ 未完成/);
   assert.match(classic.text, /3\. 有序/);
-  assert.match(classic.text, /词 │ 值\n.*\n汉 │  7\na  │ 22/);
+  assert.match(classic.text, /词 │ 值\n.*\n汉 │ {2}7\na {2}│ 22/);
   assert.match(classic.text, /文件 \(file:\/\/\/tmp\/a\)/);
   const entities = classic.entities.map(entity => ({ ...entity,
     content: classic.text.slice(entity.offset, entity.offset + entity.length),
@@ -150,8 +150,8 @@ test("检查所有附件后才发，支持带 caption 媒体、话题、reply �
   assert(sent.ok);
   assert.deepEqual(api.calls.map(call => call.method), ["sendPhoto", "sendDocument"]);
   for (const call of api.calls) {
-    assert.match(call.multipart!, /filename="原图\.png"/);
-    assert.match(call.multipart!, /内容/);
+    assert.match((call.multipart ?? assert.fail("Expected call.multipart")), /filename="原图\.png"/);
+    assert.match((call.multipart ?? assert.fail("Expected call.multipart")), /内容/);
     assert.deepEqual(call.body.reply_parameters, { message_id: 88, allow_sending_without_reply: true });
     assert.equal(call.body.chat_id, -900);
     assert.equal(call.body.message_thread_id, 7);
@@ -162,7 +162,7 @@ test("检查所有附件后才发，支持带 caption 媒体、话题、reply �
   assert((await channel.send(outgoing("voice", "", { attachments: [{ ...image, name: "说话.ogg", kind: "voice", mime: "audio/ogg" }] }))).ok);
   assert((await channel.send(outgoing("audio-file", "", { attachments: [{ ...image, name: "说话.wav", kind: "voice", mime: "audio/wav" }] }))).ok);
   assert.deepEqual(api.calls.slice(-2).map(call => call.method), ["sendVoice", "sendDocument"]);
-  await channel.typing!("-900:7");
+  await channel.typing("-900:7");
   assert.deepEqual(api.log("sendChatAction")[0].body, { chat_id: -900, message_thread_id: 7, action: "typing" });
 });
 
@@ -256,7 +256,7 @@ test("429 有界等待、typing 在冷却期跳过，普通拒绝返回对应原
   assert(second.at - first.at >= 70);
   const cooled = await channel.send(outgoing("cool", "冷却"));
   assert(!cooled.ok && cooled.reason === "rate-limited" && cooled.retryAfterMs === 2_000);
-  await channel.typing!("72");
+  await channel.typing("72");
   assert.equal(api.log("sendChatAction").length, 0);
   const denied = await channel.send(outgoing("blocked", "拉黑", { conversation: "73" }));
   assert(!denied.ok && denied.reason === "window-closed" && denied.detail.includes("解除拉黑"));
@@ -332,7 +332,7 @@ test("账本一片也没发出时，同 key 重试用本次的文字、附件和
   const [sent] = api.log("sendDocument");
   assert.equal(sent.body.caption, "新说明");
   assert.equal(sent.body.reply_markup.inline_keyboard[0][0].callback_data, "p:new");
-  assert.match(sent.multipart!, /新附件/);
+  assert.match((sent.multipart ?? assert.fail("Expected sent.multipart")), /新附件/);
 });
 
 test("编辑复用发送拆分组，扩展、缩短、重启后编辑，清理多余后续消息与按钮", async t => {
@@ -342,7 +342,7 @@ test("编辑复用发送拆分组，扩展、缩短、重启后编辑，清理�
   const initial = await channel.send(outgoing(key, "a".repeat(5_000), { buttons: [{ id: "old", label: "旧" }] }));
   assert(initial.ok);
   const [root, continuation] = initial.messageIds;
-  const long = await channel.edit!("72", root, outgoing(key, "b".repeat(10_000), { buttons: [{ id: "new", label: "新" }] }));
+  const long = await channel.edit("72", root, outgoing(key, "b".repeat(10_000), { buttons: [{ id: "new", label: "新" }] }));
   assert(long.ok);
   assert.deepEqual(long.messageIds.slice(0, 2), [root, continuation]);
   assert.equal(long.messageIds.length, 3);
@@ -351,7 +351,7 @@ test("编辑复用发送拆分组，扩展、缩短、重启后编辑，清理�
   await channel.stop();
 
   const restarted = adapter({ richMessages: "off" });
-  const shortened = await restarted.edit!("72", root, outgoing(key, "短了"));
+  const shortened = await restarted.edit("72", root, outgoing(key, "短了"));
   assert.deepEqual(shortened, { ok: true, messageIds: [root] });
   assert.deepEqual(api.log("deleteMessage").map(call => String(call.body.message_id)), long.messageIds.slice(1).reverse());
   assert.deepEqual(api.log("editMessageText").at(-1)?.body.reply_markup, { inline_keyboard: [] });
@@ -368,7 +368,7 @@ test("从媒体 caption 扩展后续消息再清理，原始媒体仍保留", as
   }));
   assert(initial.ok);
   const [root] = initial.messageIds;
-  const edited = await channel.edit!("-900:7", root, outgoing("caption", "s".repeat(1110), {
+  const edited = await channel.edit("-900:7", root, outgoing("caption", "s".repeat(1110), {
     buttons: [{ id: "edit", label: "更新" }],
     attachments: [{ kind: "file", mime: "text/plain", path: "/not-present" }],
   }));
@@ -379,7 +379,7 @@ test("从媒体 caption 扩展后续消息再清理，原始媒体仍保留", as
   assert.equal(caption.body.message_thread_id, 7);
   assert.equal(api.log("sendMessage")[0].body.text.length, 86);
   assert.equal(api.log("sendMessage")[0].body.reply_markup.inline_keyboard[0][0].text, "更新");
-  assert.deepEqual(await channel.edit!("-900:7", root, outgoing("caption", "")), initial);
+  assert.deepEqual(await channel.edit("-900:7", root, outgoing("caption", "")), initial);
   assert.equal(api.log("editMessageCaption")[1].body.caption, "");
   assert.equal(String(api.log("deleteMessage")[0].body.message_id), edited.messageIds[1]);
 });
@@ -389,7 +389,7 @@ test("陌生媒体用 caption 编辑，保存类型并把超长内容续发", as
   api.hooks.set("editMessageText", (_call, res) =>
     reject(res, 400, "Bad Request: there is no text in the message to edit"));
   const channel = adapter();
-  const first = await channel.edit!("-900:8", "321", outgoing("foreign-caption", "# 审批结果", {
+  const first = await channel.edit("-900:8", "321", outgoing("foreign-caption", "# 审批结果", {
     buttons: [{ id: "details", label: "详情" }],
   }));
   assert.deepEqual(first, { ok: true, messageIds: ["321"] });
@@ -402,7 +402,7 @@ test("陌生媒体用 caption 编辑，保存类型并把超长内容续发", as
   await channel.stop();
 
   const restarted = adapter();
-  const longer = await restarted.edit!("-900:8", "321", outgoing("foreign-caption", "字".repeat(1_200)));
+  const longer = await restarted.edit("-900:8", "321", outgoing("foreign-caption", "字".repeat(1_200)));
   assert.deepEqual(longer, { ok: true, messageIds: ["321", "101"] });
   assert.equal(api.log("editMessageText").length, 1);
   const [, updated] = api.log("editMessageCaption");
@@ -417,14 +417,14 @@ test("沿用富消息编辑、格式降级和 no-op 成功", async t => {
   const rich = await channel.send(outgoing("rich-edit", "# 富消息"));
   assert(rich.ok);
   const [id] = rich.messageIds;
-  assert((await channel.edit!("72", id, outgoing("rich-edit", "短一点"))).ok);
+  assert((await channel.edit("72", id, outgoing("rich-edit", "短一点"))).ok);
   assert.equal(api.log("editMessageText")[0].body.rich_message.blocks[0].text, "短一点");
   api.hooks.set("editMessageText", (call, res) => {
     if (call.body.rich_message) reject(res, 400, "Bad Request: rich formatting unavailable");
     else if (call.body.entities) reject(res, 400, "Bad Request: can't parse entities");
     else reject(res, 400, "Bad Request: message is not modified");
   });
-  assert.deepEqual(await channel.edit!("72", id, outgoing("rich-edit", "**一样**")), rich);
+  assert.deepEqual(await channel.edit("72", id, outgoing("rich-edit", "**一样**")), rich);
   assert.deepEqual(api.log("editMessageText").slice(-3).map(call =>
     [Boolean(call.body.rich_message), Boolean(call.body.entities)]), [[true, false], [false, true], [false, false]]);
 });
@@ -432,13 +432,13 @@ test("沿用富消息编辑、格式降级和 no-op 成功", async t => {
 test("编辑节流保留最新内容，群聊使用三倍间隔，所有合并调用落地后返回", async t => {
   const { api, adapter } = await fixture(t);
   const channel = adapter({ editIntervalMs: 60, richMessages: "off" });
-  assert((await channel.edit!("-900", "13", outgoing("stream", "第一段"))).ok);
+  assert((await channel.edit("-900", "13", outgoing("stream", "第一段"))).ok);
   let secondResolved = false;
-  const second = channel.edit!("-900", "13", outgoing("stream", "会被合并")).then(result => {
+  const second = channel.edit("-900", "13", outgoing("stream", "会被合并")).then(result => {
     secondResolved = true;
     return result;
   });
-  const third = channel.edit!("-900", "13", outgoing("stream", "最后一段"));
+  const third = channel.edit("-900", "13", outgoing("stream", "最后一段"));
   await sleep(40);
   assert.equal(secondResolved, false);
   const [a, b] = await Promise.all([second, third]);
@@ -455,18 +455,18 @@ test("空消息和错误会话均返回 unsupported；typing 和未知编辑失�
   const attempts = [
     await channel.send(outgoing("empty", "  ")),
     await channel.send(outgoing("invalid", "a", { conversation: "-900:x" })),
-    await channel.edit!("72", "x", outgoing("bad", "a")),
+    await channel.edit("72", "x", outgoing("bad", "a")),
   ];
   assert(attempts.every(result => !result.ok && result.reason === "unsupported"));
   assert.equal(api.calls.length, 0);
   api.hooks.set("sendChatAction", (_call, res) => { res.destroy(); });
-  await channel.typing!("72");
+  await channel.typing("72");
   assert.equal(api.log("sendChatAction").length, 2);
   api.hooks.set("sendChatAction", (_call, res) => reject(res, 429, "Too Many Requests", 2));
-  await channel.typing!("72");
-  await channel.typing!("72");
+  await channel.typing("72");
+  await channel.typing("72");
   assert.equal(api.log("sendChatAction").length, 3);
   api.hooks.set("editMessageText", (_call, res) => reject(res, 400, "Bad Request: message to edit not found"));
-  const missing = await channel.edit!("73", "3", outgoing("edit-missing", "a"));
+  const missing = await channel.edit("73", "3", outgoing("edit-missing", "a"));
   assert(!missing.ok && missing.reason === "unsupported");
 });

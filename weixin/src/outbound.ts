@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { BotError, botRequest, checkBot, HttpError, isAuth, isConnectError, type BotResponse } from "./api.ts";
 import { LocalMediaError, readMedia, uploadMedia } from "./cdn.ts";
@@ -220,7 +221,7 @@ export function createOutbound(o: Options) {
       return { ok: false, reason: "unsupported", detail: "这条消息的发送编号已用于其他内容。" };
     }
     if (record?.parts.length && record.parts.every((part) => part.status === "ok")) {
-      return { ok: true, messageIds: record.parts.map((part) => part.id!) };
+      return { ok: true, messageIds: record.parts.map((part) => (part.id ?? invariantFailure("Expected part.id"))) };
     }
     const current = state.conversation(accountId, m.conversation);
     if (!current?.context_token) return noWindow;
@@ -228,7 +229,7 @@ export function createOutbound(o: Options) {
     const existingChoices = existing
       .flatMap((entry) => activeChoices(entry, now(), config.choiceTtlMs).map((choice) => ({ key: entry.key, number: choice.number })));
     const used = new Set(existingChoices.filter((choice) => choice.key !== m.key).map((choice) => choice.number));
-    if (record && !record.answered && record.choices.some((choice) => record!.parts[choice.part]?.status !== "ok" && used.has(choice.number))) {
+    if (record && !record.answered && record.choices.some((choice) => (record ?? invariantFailure("Expected record")).parts[choice.part]?.status !== "ok" && used.has(choice.number))) {
       return { ok: false, reason: "unsupported", detail: "这条消息的选项编号已被后续消息占用。" };
     }
     if (!existingChoices.length && (m.buttons?.length || record?.choices.length)) state.resetChoiceNumbers(accountId, m.conversation);
@@ -264,7 +265,7 @@ export function createOutbound(o: Options) {
         if (wait > 0) await pause(Math.ceil(wait), signal);
         signal.throwIfAborted();
         if (o.isStale()) return needsLogin;
-        const latest = state.conversation(accountId, m.conversation)!;
+        const latest = state.conversation(accountId, m.conversation) ?? invariantFailure("Expected state.conversation");
         const sendToken = latest.context_token;
         if (!sendToken) return noWindow;
         conversation = latest;
@@ -290,9 +291,9 @@ export function createOutbound(o: Options) {
         part.status = "ok";
         part.id = id || part.clientId;
         state.transaction(() => {
-          state.saveOutbox(accountId, record!, now());
+          state.saveOutbox(accountId, record, now());
           state.countSend(accountId, m.conversation, sendToken);
-          state.noteVisibleChoices(accountId, record!);
+          state.noteVisibleChoices(accountId, record);
         });
       } catch (error) {
         recordAttempt(m.key, error);
@@ -307,7 +308,7 @@ export function createOutbound(o: Options) {
         return mapFailure(error, !attempted, conversation, o);
       }
     }
-    return { ok: true, messageIds: record.parts.map((part) => part.id!) };
+    return { ok: true, messageIds: record.parts.map((part) => (part.id ?? invariantFailure("Expected part.id"))) };
   }
 
   return {

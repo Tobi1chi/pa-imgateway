@@ -1,10 +1,11 @@
+
 import { Approvals } from "./approval.ts";
 import { hostConfig } from "./config.ts";
 import { Inbound } from "./inbound.ts";
 import { Outbound, type ActiveAdapter } from "./outbound.ts";
 import { retain } from "./retention.ts";
 import { enqueue, HEARTBEAT_MS, NEVER, routeOf, Store, type Job, type Receipt } from "./store.ts";
-import type { ChannelAdapter, ChannelHost, ChannelHostOptions, ChannelStatus } from "./types.ts";
+import type { ChannelHost, ChannelHostOptions, ChannelStatus } from "./types.ts";
 
 // Remove once databases from the automatic relay have been retired.
 function recoverLegacyDrafts(store: Store, now: number) {
@@ -208,7 +209,7 @@ export function createChannelHost(opts: ChannelHostOptions): ChannelHost {
         const entry = adapters.get(destination.channel);
         if (entry?.state === "connected" && entry.adapter.capabilities.typing && entry.adapter.typing) {
           void Promise.resolve().then(() => {
-            if (active) return entry.adapter.typing!(destination.conversation);
+            if (active) return entry.adapter.typing?.(destination.conversation);
           }).catch(() => {});
         }
       };

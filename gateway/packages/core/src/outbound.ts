@@ -1,6 +1,8 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { attachmentPayload, inspectAttachments, totalAttachmentBytes, variants, type AttachmentChoice } from "./attachment-delivery.ts";
 import { splitMarkdown } from "./markdown.ts";
+import {channel as diagnostic} from "node:diagnostics_channel";
 import { enqueue, NEVER, parse, routeOf, type Destination, type Job, type OutboxRow, type Receipt, type Route, type Store } from "./store.ts";
 import type { Button, ChannelAdapter, ChannelStatus, HostConfig, OutboundMessage, SendResult, UserRecipient } from "./types.ts";
 
@@ -115,7 +117,7 @@ export class Outbound {
   candidates(job: Job): Target[] {
     const seen = this.store.seenTargets();
     const recent = new Map<string, number>();
-    for (const target of seen) if (!recent.has(target.channel)) recent.set(target.channel, target.inboundSeq!);
+    for (const target of seen) if (!recent.has(target.channel)) recent.set(target.channel, target.inboundSeq);
     const matching = seen.filter(target => {
       const configured = this.config.delivery.target;
       const conversation = configured === "dm" ? undefined : configured[target.channel];
@@ -125,9 +127,9 @@ export class Outbound {
     const rank = (channel: string) => channelOrder.includes(channel) ? channelOrder.indexOf(channel) : Infinity;
     matching.sort((a, b) =>
       Number(b.channel === job.preferChannel) - Number(a.channel === job.preferChannel)
-      || rank(a.channel) - rank(b.channel) || recent.get(b.channel)! - recent.get(a.channel)!
+      || rank(a.channel) - rank(b.channel) || (recent.get(b.channel) ?? invariantFailure("Expected recent.get")) - (recent.get(a.channel) ?? invariantFailure("Expected recent.get"))
       || (b.inboundSeq ?? 0) - (a.inboundSeq ?? 0));
-    if (job.direct) return [job.destination!];
+    if (job.direct) return [(job.destination ?? invariantFailure("Expected job.destination"))];
     const origin = job.destination;
     if (!origin || !this.seen(origin)) return matching;
     if (!job.preferChannel || job.preferChannel === origin.channel) return [origin, ...matching];
@@ -272,7 +274,7 @@ export class Outbound {
           if (!this.signal.aborted) current.queue = current.queue.filter(task => !task.park());
           if (!current.queue.length) break;
           current.queue.sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.seq - b.seq);
-          await current.queue.shift()!.run();
+          await (current.queue.shift() ?? invariantFailure("Expected current.queue.shift")).run();
         }
         this.lanes.delete(key);
       });
@@ -286,7 +288,7 @@ export class Outbound {
       ? this.store.get<{ messageId: string }>("SELECT messageId FROM topic WHERE channel=? AND account=? AND conversation=? AND topic=?",
         target.channel, target.account, target.conversation, topic)?.messageId
       : undefined;
-    const payload = choice ? attachmentPayload(job.key, job.text, job.attachments!, choice) : job;
+    const payload = choice ? attachmentPayload(job.key, job.text, (job.attachments ?? invariantFailure("Expected job.attachments")), choice) : job;
     const outbound: OutboundMessage = {
       key: payload.key, conversation: target.conversation, text: payload.text,
       ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
@@ -341,8 +343,9 @@ export class Outbound {
   }
 
   private async attemptAttachments(row: OutboxRow, job: Job, targets: Target[], ambiguous: Route[]) {
-    const attachments = job.attachments!;
-    const delivery = job.attachmentDelivery ??= {};
+    const attachments = job.attachments ?? invariantFailure("Expected job.attachments");
+    job.attachmentDelivery ??= {};
+    const delivery = job.attachmentDelivery;
     const { files, missing } = delivery.locked ? { files: [], missing: delivery.locked.missing } : inspectAttachments(attachments);
     const rejected = new Set(delivery.rejected);
     const supports = (target: Route, index: number) =>
@@ -350,7 +353,7 @@ export class Outbound {
     const plans = targets.flatMap(target => {
       const usable = files.filter(file => supports(target, file.index));
       const choices = delivery.locked ? [delivery.locked.kept] : variants(usable);
-      const text = this.adapters.get(target.channel)!.adapter.capabilities.outbound.includes("text");
+      const text = (this.adapters.get(target.channel) ?? invariantFailure("Expected this.adapters.get")).adapter.capabilities.outbound.includes("text");
       return choices.filter(kept => kept.every(index => supports(target, index)) && (text || kept.length === attachments.length))
         .map(kept => ({ target, choice: { kept, missing } }));
     }).sort((a, b) => b.choice.kept.length - a.choice.kept.length);
@@ -397,7 +400,8 @@ export class Outbound {
 
   private lockAttachments(row: OutboxRow, job: Job) {
     if (!job.attachments?.length) return;
-    const delivery = job.attachmentDelivery ??= {};
+    job.attachmentDelivery ??= {};
+    const delivery = job.attachmentDelivery;
     if (delivery.locked) return;
     delivery.locked = row.sendChoice ? parse<AttachmentChoice>(row.sendChoice)
       : { kept: job.attachments.map((_, index) => index), missing: [] };
@@ -448,12 +452,16 @@ export class Outbound {
       sendChoice: choice ? JSON.stringify(choice) : null };
     const rest = job.presentation?.kind === "reply" ? splitMarkdown(outbound.text, entry.adapter.capabilities.maxTextLength) : [];
     outbound.text = rest.shift() ?? outbound.text;
-    const send = () => {
+    let attempt=0;
+    const send = async () => {
       const { sendTimeoutMs, minUploadBytesPerSecond } = this.config.delivery;
       const uploadMs = outbound.attachments?.length
         ? Math.ceil(totalAttachmentBytes(outbound.attachments) * 1000 / minUploadBytesPerSecond)
         : 0;
-      return boundedSend(() => entry.adapter.send(outbound), this.signal, sendTimeoutMs + uploadMs);
+      const started=performance.now();
+      const sent=await boundedSend(() => entry.adapter.send(outbound), this.signal, sendTimeoutMs + uploadMs);
+      diagnostic("pa.trace").publish({action:"channel.send",deliveryId:row.key,attempt:++attempt,elapsedMs:performance.now()-started,status:sent.ok?"accepted":sent.reason});
+      return sent;
     };
     let result = await send();
     if (!result.ok && (result.reason === "network" || result.reason === "auth") && job.retryFirst
@@ -530,7 +538,7 @@ export class Outbound {
 
   private async tryEdit(row: OutboxRow, job: Job, target: Target, entry: ActiveAdapter, messageId: string) {
     const edit = entry.adapter.edit;
-    const editState = job.edit!;
+    const editState = job.edit ?? invariantFailure("Expected job.edit");
     const text = editState.suffix
       ? job.text.slice(0, Math.max(0, entry.adapter.capabilities.maxTextLength - editState.suffix.length)) + editState.suffix
       : job.text;
@@ -597,6 +605,9 @@ export class Outbound {
       this.store.run("UPDATE channel_status SET lastOutboundAt=? WHERE id=?", this.now(), target.channel);
       this.appendReplyParts(row, job, target, rest);
     });
+    const deliveryId=parse<Job>(row.payload).receiptKey??row.key;
+    diagnostic("pa.trace").publish({action:"platform.receipt",deliveryId,status:"sent",count:ids.length});
+    if(!rest.length)diagnostic("pa.delivery.confirmed").publish(deliveryId);
   }
 }
 

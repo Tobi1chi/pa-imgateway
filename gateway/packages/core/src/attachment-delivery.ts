@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { accessSync, constants, statSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Attachment } from "./types.ts";
@@ -59,7 +60,7 @@ export function variants(files: ReturnType<typeof inspectAttachments>["files"]):
   }
   add([]);
   const bytes = new Map(files.map(file => [file.index, file.bytes]));
-  const size = (choice: number[]) => choice.reduce((sum, index) => sum + bytes.get(index)!, 0);
+  const size = (choice: number[]) => choice.reduce((sum, index) => sum + (bytes.get(index) ?? invariantFailure("Expected bytes.get")), 0);
   return [...choices.values()].sort((a, b) => b.length - a.length || size(a) - size(b));
 }
 

@@ -89,20 +89,20 @@ test("媒体下载失败不阻塞，网络错最多三次，4xx 和解密失败�
   backend.login(dataDir);
   const counts = new Map<string, number>();
   backend.on("cdn/download", (call, res) => {
-    const kind = call.url.searchParams.get("encrypted_query_param")!;
+    const kind = call.url.searchParams.get("encrypted_query_param");
+    assert.ok(kind != null);
     counts.set(kind, (counts.get(kind) ?? 0) + 1);
     if (kind === "slow") res.writeHead(500).end();
     else if (kind === "missing") res.writeHead(404).end();
     else res.end(Buffer.alloc(7));
   });
-  let provided = false;
-  backend.on("getupdates", () => provided ? { ret: 0 } : (provided = true, { msgs: [
+  backend.deliverOnce(
     sampleMessage("1", "", { item_list: ["slow", "missing", "bad-key"].map((kind) => ({
       type: 2, image_item: { media: { encrypt_query_param: kind,
         ...(kind === "bad-key" ? { aes_key: Buffer.alloc(16).toString("base64") } : {}) } },
     })) }),
     sampleMessage("2", "照常收到"),
-  ] }));
+  );
   const adapter = createWeixinAdapter({ dataDir, config: backend.config });
   t.after(() => adapter.stop());
   const events = createSink();
@@ -118,8 +118,7 @@ test("发送前加密上传，校验回执头并降级非支持图片为普通�
   const backend = await fakeBackend(t);
   const dataDir = fixtureDir(t);
   backend.login(dataDir);
-  let supplied = false;
-  backend.on("getupdates", () => supplied ? { ret: 0 } : (supplied = true, { msgs: [sampleMessage("1", "上传")] }));
+  backend.deliverOnce(sampleMessage("1", "上传"));
   backend.on("getuploadurl", () => ({ upload_param: "fixture-cdn-query", upload_full_url: backend.base + "/cdn/upload" }));
   backend.on("cdn/upload", (_, res) => {
     if (backend.seen("cdn/upload").length > 1) res.setHeader("x-encrypted-param", "fixture-cdn-receipt");

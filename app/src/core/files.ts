@@ -24,7 +24,7 @@ export function cleanName(raw: string | string[] | undefined): string | null {
   if (typeof raw !== "string" || !raw) return null;
   let name = raw;
   try { name = decodeURIComponent(raw); } catch { /* keep the raw header */ }
-  name = basename(name.replace(/\\/g, "/")).replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 255);
+  name = basename(name.replace(/\\/g, "/")).replace(/[\p{Cc}&&\p{ASCII}]/gv, "").trim().slice(0, 255);
   return name && name !== "." && name !== ".." ? name : null;
 }
 

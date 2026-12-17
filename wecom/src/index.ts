@@ -103,7 +103,7 @@ class RunningAdapter {
   }
 }
 
-export function createWeComAdapter(options: WeComAdapterOptions): ChannelAdapter {
+export function createWeComAdapter(options: WeComAdapterOptions): ChannelAdapter & Required<Pick<ChannelAdapter, "typing" | "edit">> {
   const config = resolveOptions(options);
   let running: RunningAdapter | undefined;
   let stopping: Promise<void> | undefined;

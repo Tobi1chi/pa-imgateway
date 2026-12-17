@@ -29,14 +29,14 @@ function textMime(bytes: Buffer) {
   try {
     const sample = bytes.subarray(0, 8192);
     const decoded = new TextDecoder("utf-8", { fatal: true }).decode(sample, { stream: sample.length < bytes.length });
-    if (decoded && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(decoded)) return "text/plain";
+    if (decoded && !/[[\p{Cc}&&\p{ASCII}]--[\t\n\r]]/v.test(decoded)) return "text/plain";
   } catch {
     return undefined;
   }
 }
 
 function safeName(value: string) {
-  const name = basename(value.replaceAll("\\", "/")).replace(/[\x00-\x1f\x7f]/g, "").trim();
+  const name = basename(value.replaceAll("\\", "/")).replace(/[\p{Cc}&&\p{ASCII}]/gv, "").trim();
   return name && name !== "." && name !== ".." ? name : undefined;
 }
 
@@ -53,7 +53,7 @@ function fromDisposition(disposition?: string | null) {
   if (!plain) return utf8 && safeName(utf8);
   let name = plain[1] ?? plain[2];
   // Fetch exposes the original HTTP header bytes as Latin-1 code points.
-  if (/[^\x00-\x7f]/.test(name) && !/[^\x00-\xff]/.test(name)) {
+  if (/\P{ASCII}/u.test(name) && !/[\u0100-\u{10ffff}]/u.test(name)) {
     try {
       name = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(name, "latin1"));
     } catch {

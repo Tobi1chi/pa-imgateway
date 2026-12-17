@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { lstatSync, mkdirSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -172,7 +173,7 @@ export class Store {
   savePlan(key: string, plan: SendPlan): SendPlan {
     this.db.prepare("INSERT OR IGNORE INTO sends(account, send_key, plan) VALUES (?, ?, ?)")
       .run(this.account, key, JSON.stringify(plan));
-    return this.plan(key)!;
+    return (this.plan(key) ?? invariantFailure("Expected this.plan"));
   }
 
   sentType(messageId: string): string | undefined {

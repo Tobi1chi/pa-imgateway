@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import type { MediaFields, MessageItem, WireMessage } from "./api.ts";
@@ -50,7 +51,7 @@ export async function translate(message: WireMessage, key: string, options: {
   const replyTo = quote?.part.id ?? refId;
 
   if (pureText && !message.group_id && senderId) {
-    const plain = items[0].text_item!.text!;
+    const plain = (items[0].text_item ?? invariantFailure("Expected items")).text ?? invariantFailure("Expected items");
     const numeric = /^(?:(?:回复|选)\s*)?(\d+)\s*[.、．]?$/
       .exec(plain.trim().replace(/[０-９]/g, (digit) => String(digit.charCodeAt(0) - 0xff10)));
     const eligible = (quote ? [quote.record] : refId ? [] : records).flatMap((record) => {

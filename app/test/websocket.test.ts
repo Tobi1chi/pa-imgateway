@@ -27,7 +27,7 @@ test("没配对时报告 needs-login，连上 connected，断开 reconnecting", 
   await eventually(() => f.recorder.status() === "connected");
   assert.equal(phone.welcome?.v, 1);
   assert.equal(phone.welcome?.seq, 0);
-  assert.equal(phone.welcome?.agent.name, "猫猫");
+  assert.equal(phone.welcome?.agent?.name, "猫猫");
   await phone.disconnect();
   await eventually(() => f.recorder.status() === "reconnecting");
 });
@@ -78,7 +78,8 @@ test("同一台手机的新连接顶掉旧连接（4409）", async t => {
   const f = await fixture(t);
   await f.adapter.start(f.recorder.sink);
   const phone = await f.online();
-  const old = phone.ws!;
+  const old = phone.ws;
+  assert.ok(old != null);
   const closed = once(old, "close");
   await phone.connect();
   assert.equal((await closed)[0], 4409);
@@ -108,11 +109,12 @@ test("send：10 秒内（测试里 300ms）确认则 ok，超时 network 并撤�
   const phone = await f.online();
   const ok = await f.adapter.send(out("hello-key", phone.id, "早上好"));
   assert.deepEqual(ok, { ok: true, messageIds: ["hello-key"] });
-  const frame = phone.durable.get("deliver:hello-key")!;
+  const frame = phone.durable.get("deliver:hello-key");
+  assert.ok(frame != null);
   assert.equal(frame.seq, 1);
   assert.equal(frame.kind, "reply");
   assert.equal(frame.tier, 2);
-  assert(Number.isFinite(Date.parse(frame.at)));
+  assert(Number.isFinite(Date.parse(frame.at ?? "")));
 
   phone.autoAck = false;
   const started = Date.now();
@@ -240,7 +242,8 @@ test("审批：approval 帧、按钮 action、approval-state 和 badge", async t
     buttons, presentation: { kind: "approval", title: "替你回复示例邮件", tone: "warning" },
   });
   assert.deepEqual(result, { ok: true, messageIds: ["approval:a1"] });
-  const card = phone.durable.get("approval:approval:a1")!;
+  const card = phone.durable.get("approval:approval:a1");
+  assert.ok(card != null);
   assert.equal(card.title, "替你回复示例邮件");
   assert.deepEqual(card.buttons, buttons);
   await eventually(() => phone.frames.findLast(x => x.t === "badge")?.waiting === 1);
@@ -270,7 +273,7 @@ test("typing 发 status 帧，过一会儿或回复时清掉", async t => {
   const f = await fixture(t);
   await f.adapter.start(f.recorder.sink);
   const phone = await f.online();
-  await f.adapter.typing!(phone.id);
+  await (f.adapter.typing ?? assert.fail("Expected f.adapter.typing")).bind(f.adapter)(phone.id);
   await eventually(() => phone.frames.some(x => x.t === "status" && x.typing === true));
   await f.adapter.send(out("r", phone.id));
   assert(phone.frames.some(x => x.t === "status" && x.typing === false));

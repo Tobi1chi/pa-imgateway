@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import type { BotFullInfo, Message, Update } from "@grammyjs/types";
 import { Inbox, translateAction, userMessage } from "./inbound.ts";
 import { ApiError, TransportError, type TelegramTransport } from "./transport.ts";
@@ -41,7 +42,7 @@ export async function poll(options: PollOptions) {
   let networkAttempts = 0;
 
   const save = (next: Cursor) => {
-    options.store().saveCursor(String(bot!.id), next);
+    options.store().saveCursor(String((bot ?? invariantFailure("Expected bot")).id), next);
     cursor = next;
   };
   const sorted = () => [...pending.values()].sort((a, b) => a.update.update_id - b.update.update_id);
@@ -91,25 +92,25 @@ export async function poll(options: PollOptions) {
     }
   }
 
-  function album(first: Message) {
+  function album(first: Message, bot: BotFullInfo) {
     return sorted().filter(item => {
       const next = item.update.message;
       return !item.done && next?.media_group_id === first.media_group_id
-        && next?.chat.id === first.chat.id && userMessage(next, bot!);
+        && next?.chat.id === first.chat.id && userMessage(next, bot);
     });
   }
 
-  async function deliver(batch: BatchItem[]) {
+  async function deliver(batch: BatchItem[], bot: BotFullInfo, inbox: Inbox) {
     const { update, buttonId } = batch[0];
-    const messages = update.message && userMessage(update.message, bot!)
-      ? batch.map(item => item.update.message!) : [];
+    const messages = update.message && userMessage(update.message, bot)
+      ? batch.map(item => (item.update.message ?? invariantFailure("Expected item.update.message"))) : [];
     let attempts = 0;
     while (!signal.aborted) {
       let translating = true;
       try {
-        const message = messages.length ? await inbox!.translate(messages, signal) : undefined;
+        const message = messages.length ? await inbox.translate(messages, signal) : undefined;
         const action = update.callback_query && buttonId !== undefined
-          ? translateAction(update.callback_query, buttonId, bot!) : undefined;
+          ? translateAction(update.callback_query, buttonId, bot) : undefined;
         translating = false;
         signal.throwIfAborted();
         if (message) await abortable(sink.message(message), deliverySignal);
@@ -126,10 +127,10 @@ export async function poll(options: PollOptions) {
         continue;
       }
       // An album commits as a unit even if another update was queued between its parts.
-      batch[0].commitThrough = batch.at(-1)!.update.update_id;
+      batch[0].commitThrough = batch[batch.length - 1].update.update_id;
       batch.forEach(item => { item.done = true; });
       acknowledge();
-      inbox!.completed(messages);
+      inbox.completed(messages);
       if (attempts && !signal.aborted) options.state({ status: "connected" });
       return;
     }
@@ -137,7 +138,7 @@ export async function poll(options: PollOptions) {
 
   while (!signal.aborted) {
     try {
-      if (!bot) {
+      if (!bot || !inbox) {
         const identity = await transport.call(signal, (api, request) => api.getMe(request));
         signal.throwIfAborted();
         if (!Number.isSafeInteger(identity?.id) || !identity.username) throw new TransportError();
@@ -161,20 +162,20 @@ export async function poll(options: PollOptions) {
           continue;
         }
       }
-      const first = sorted().find(item => !item.done)!;
+      const first = sorted().find(item => !item.done) ?? invariantFailure("Expected sorted");
       const message = first.update.message;
       let batch = [first];
       if (message?.media_group_id && userMessage(message, bot)) {
-        batch = album(message);
+        batch = album(message, bot);
         for (;;) {
           await delay(config.mediaGroupDelayMs, signal);
           await fetchBatch(0);
-          const expanded = album(message);
+          const expanded = album(message, bot);
           if (expanded.length === batch.length) break;
           batch = expanded;
         }
       }
-      await deliver(batch);
+      await deliver(batch, bot, inbox);
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof StateStoreError) {

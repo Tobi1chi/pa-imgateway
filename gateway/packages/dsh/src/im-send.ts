@@ -1,3 +1,4 @@
+import {channel} from "node:diagnostics_channel";
 import { stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { basename, resolve } from "node:path";
@@ -35,6 +36,23 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
   let turn: { number: number; replyTo?: string; web?: boolean; calls: Map<string, string>; lastSuccessfulTool?: string;
     hasUser?: boolean; voice?: boolean; reminder?: boolean; sent?: boolean; sentTexts?: Set<string>; hasText?: boolean;
     route?: string; stopTyping?: () => void } | undefined;
+  function typing(source: Source) {
+    if (!turn || !source.paMessage || source.paMessage.channel === "voice") return;
+    const { id: messageId, channel: via, conversation } = source.paMessage;
+    const route = `${via}:${conversation}`;
+    if (turn.route === route) return;
+    turn.stopTyping?.();
+    turn.stopTyping = host.startTyping(messageId);
+    turn.route = route;
+    channel("pa.trace").publish({ action: "im.typing", status: "requested", sessionId: id, turn: turn.number });
+  }
+  // The inbox has been claimed but user/message is only committed after recall.
+  ctx.on("agent/pre-step", (payload, next) => {
+    if (payload.agent.session.id === id && !payload.signal.aborted) {
+      for (const message of payload.messages) typing(message.source as Source);
+    }
+    return next();
+  }, { prepend: true });
   ctx.on("session/event", (session, event) => {
     if (session.id !== id) return;
     if (event.type === "turn/start") {
@@ -63,15 +81,7 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
         turn.calls.clear();
         turn.lastSuccessfulTool = undefined;
       } else if (source.kind === "user" && !source.paMessage) turn.web = true;
-      if (source.paMessage) {
-        const { id, channel, conversation } = source.paMessage;
-        const route = `${channel}:${conversation}`;
-        if (turn.route !== route) {
-          turn.stopTyping?.();
-          turn.stopTyping = host.startTyping(id);
-          turn.route = route;
-        }
-      }
+      typing(source);
     } else if (turn && event.type === "assistant/message") {
       turn.hasText = event.data.message.content.some(block => block.type === "text" && block.text.trim());
     } else if (turn && event.type === "tool/call") {
@@ -81,7 +91,8 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
       const name = turn.calls.get(callId);
       turn.calls.delete(callId);
       if (!isError && name !== undefined) {
-        turn.lastSuccessfulTool = name;
+        const actions = name === "shell" ? (event.data.meta as { paActions?: { name: string; success: boolean }[] } | undefined)?.paActions : undefined;
+        turn.lastSuccessfulTool = actions?.length ? actions.findLast(a => a.success)?.name ?? turn.lastSuccessfulTool : name;
         if (name === "im_send" || name === "voice_call") {
           turn.sent = true;
           turn.stopTyping?.();
@@ -107,8 +118,10 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
           }
         });
       }
+      const answered = lastSuccessfulTool === "im_send" || lastSuccessfulTool === "voice_call";
       if (replyTo && ["error", "blocked", "interrupted", "aborted"].includes(reason.kind)
-        && !((lastSuccessfulTool === "im_send" || lastSuccessfulTool === "voice_call" || reminder) && reason.kind === "error" && reason.error.code === "EMPTY_RESPONSE")) {
+        && !(reason.kind === "blocked" && sent && answered)
+        && !((answered || reminder) && reason.kind === "error" && reason.error.code === "EMPTY_RESPONSE")) {
         void host.reportTurnFailure(`im-failure:${id}:${number}`, replyTo).catch(() => ctx.logger.warn("通道失败提示暂未保存"));
       }
     }
@@ -122,6 +135,7 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
     name: "im_send",
     description: "要让用户看到，就用这个工具。你的正文用户看不到。一轮可以调用多次，收到结果后不用重复发。",
     parameters: {
+      morning:{type:"boolean",description:"仅晨报发送设为 true"},items:{type:"array",items:{type:"string"},description:"本次晨报实际覆盖的待看编号"},
       text: { type: "string", required: true, description: "回复正文" },
       options: { type: "array", items: { type: "string" }, description: "可点选的回答" },
       files: { type: "array", items: { type: "string" }, description: "本机文件，相对路径以会话工作目录为准" },
@@ -140,7 +154,15 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
       const sameText = JSON.stringify([to ?? "", text, args.files ?? [], args.voice ?? ""]);
       if (turn.sentTexts?.has(sameText)) return "刚发过同样的话" + successSuffix;
       const current = turn;
-      const remember = () => { (current.sentTexts ??= new Set()).add(sameText); };
+      const remember = () => {
+        current.sentTexts ??= new Set();
+        current.sentTexts.add(sameText);
+        // CLI delivery is nested in shell, so the outer tool result is not named im_send.
+        current.sent = true;
+        current.stopTyping?.();
+        current.stopTyping = undefined;
+        current.route = undefined;
+      };
       const voice = ctx.get("paVoice") as PaVoice | undefined;
       const route = !to && web ? { web: true } : await imOperation(() => host.resolveImRoute(to, replyTo));
       if ("error" in route) throw new Error(`失败：${route.error}`);
@@ -166,7 +188,9 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
       const imSend = service?.imSend;
       const delivery = imSend ? await imOperation(() => imSend.call(service, { session: id, text, options: args.options, topic: args.topic })) : undefined;
       if (delivery && "error" in delivery) throw new Error(delivery.error);
+      const brief=service as {morningReceipt?(key:string,confirmed:boolean,items:string[]):void}|undefined;
       if ("web" in route) {
+        if(args.morning&&delivery)brief?.morningReceipt?.(delivery.key,true,args.items??[]);
         remember();
         return "已显示在网页" + successSuffix;
       }
@@ -174,7 +198,10 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
         key: `im:${id}:${number}:${callId}`, topic: args.topic,
         buttons: args.options?.map((label, index) => ({ id: String(index + 1), label })),
       };
+      if(args.morning)brief?.morningReceipt?.(key,false,args.items??[]);
       const result = await imOperation(() => host.sendReply({ ...route, key, text, buttons, topic, attachments }));
+      channel("pa.trace").publish({sessionId:id,turn:number,callId,action:"im.send",deliveryId:key,status:result.delivered?"confirmed":result.reason});
+      if(args.morning&&result.delivered)brief?.morningReceipt?.(key,true,[]);
       if (result.delivered || result.reason === "queued" || result.reason === "uncertain") remember();
       if (result.delivered) return `已送达（${result.channel}）` + successSuffix;
       if (result.reason === "queued") return "排队中，会自动补发，不用重发" + successSuffix;

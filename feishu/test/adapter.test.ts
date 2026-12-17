@@ -271,7 +271,7 @@ test("文件名提示清洗 Markdown 和控制字符，语音与图片按类型�
     ["yb7Fe5HHR6.ogg", "imgkey.png", "picture.jpg", "existing.OPUS", "README"]);
   assert.equal(received[0].attachments[0].mime, "audio/opus");
   assert.equal(received[1].attachments[0].mime, "image/png");
-  const note = received.at(-1)!.text;
+  const note = (received.at(-1) ?? assert.fail("Expected received.at")).text;
   assert.match(note, /《报告.*\\\[钓鱼\\\].*\.zip》下载失败.*飞书的 100 MB 下载上限/);
   assert.doesNotMatch(note, /\n|<at|folder\//);
   assert.ok(note.length < unsafe.length);
@@ -390,7 +390,7 @@ test("慢下载延时加表情并保持到交付，同会话保序、别的会�
   await until(() => received.length === 6);
   assert.deepEqual(received.filter(m => m.conversation === "oc_slow").map(m => m.id.split(":").at(-1)),
     ["om_download_typing", "om_same_chat"]);
-  await adapter.typing!("oc_slow");
+  await adapter.typing("oc_slow");
   assert.equal(additions().length, 2);
   assert.ok((await adapter.send(output("typing-reply", "附件已收到", { conversation: "oc_slow" }))).ok);
   await until(() => removals().some(req => req.path.includes("/om_download_typing/")));
@@ -407,7 +407,7 @@ test("下载失败仍移交且 typing 随回复移除，typingEmoji false 不加
   await until(() => received.length === 1);
   assert.match(received[0].text, /下载失败/);
   assert.equal(received[0].attachments.length, 0);
-  await adapter.typing!("oc_test");
+  await adapter.typing("oc_test");
   assert.equal(server.requests.filter(req => req.path.endsWith("/reactions")).length, 1);
   assert.ok((await adapter.send(output("typing-failed-reply"))).ok);
   assert.equal(server.reactions.size, 0);
@@ -446,7 +446,7 @@ test("停止立即中断下载和上传，重启清掉残片并从头下载", as
   // A crash can bypass the normal stream cleanup.
   writeFileSync(partial, "abandoned bytes");
   writeFileSync(join(folder, "9-user.partial"), "valid file with that suffix");
-  server.resources.get("restart_download")!.pause = 0;
+  (server.resources.get("restart_download") ?? assert.fail("Expected server.resources.get")).pause = 0;
   await adapter.start(sink);
   await until(() => received.length === 1);
   assert.equal(readFileSync(received[0].attachments[0].path, "utf8"), "new complete file");
@@ -479,9 +479,9 @@ test("只清理成功移交满七天的附件目录，未移交的附件和未�
   now += week - 1;
   await adapter.stop();
   await adapter.start(observer.sink);
-  await until(() => !existsSync(folders.get("oc_older")!));
-  assert.ok(existsSync(folders.get("oc_pending")!));
-  assert.ok(existsSync(folders.get("oc_newer")!));
+  await until(() => !existsSync((folders.get("oc_older") ?? assert.fail("Expected folders.get"))));
+  assert.ok(existsSync((folders.get("oc_pending") ?? assert.fail("Expected folders.get"))));
+  assert.ok(existsSync((folders.get("oc_newer") ?? assert.fail("Expected folders.get"))));
   assert.equal(db.prepare("SELECT 1 FROM spool WHERE conversation='oc_older'").get(), undefined);
 });
 
@@ -543,7 +543,8 @@ test("下载按平台错误区分原因，234019 和网络故障重试，网络�
   const attempts = new Map<string, number>();
   server.fault = request => {
     if (!request.path.includes("/resources/")) return;
-    const key = request.path.split("/").at(-1)!;
+    const key = request.path.split("/").at(-1);
+    assert.ok(key != null);
     const attempt = (attempts.get(key) ?? 0) + 1;
     attempts.set(key, attempt);
     if (key === "transient") return attempt === 1 ? { status: 400, code: 234019 } : undefined;
@@ -563,7 +564,7 @@ test("下载按平台错误区分原因，234019 和网络故障重试，网络�
   assert.equal(attempts.get("transient"), 2);
   assert.equal(received[6].attachments.length, 1);
   assert.ok(received.slice(7).every(msg => msg.attachments.length === 0 && /网络或飞书服务暂时不可用/.test(msg.text)));
-  assert.ok(attempts.get("network")! >= 2);
+  assert.ok((attempts.get("network") ?? assert.fail("Expected attempts.get")) >= 2);
   assert.equal(attempts.get("timeout"), 2);
   assert.ok(warnings.some(line => line.includes("ECONNRESET")));
   assert.equal(warnings.filter(line => line.includes("下载附件失败（timeout）")).length, 2);
@@ -629,9 +630,9 @@ test("假飞书按端点校验发、回、编辑、表情、上传和加急的�
   };
   deny(await adapter.send(output("permission-send")), "im:message:send_as_bot");
   deny(await adapter.send(output("permission-reply", "reply", { replyTo: "om_permission_recent" })), "im:message:send_as_bot");
-  deny(await adapter.edit!("oc_test", textId, output("permission-edit", "定稿")), "im:message:send_as_bot");
-  deny(await adapter.edit!("oc_test", cardId, output("permission-card-edit", "定稿")), "im:message:send_as_bot");
-  await adapter.typing!("oc_test");
+  deny(await adapter.edit("oc_test", textId, output("permission-edit", "定稿")), "im:message:send_as_bot");
+  deny(await adapter.edit("oc_test", cardId, output("permission-card-edit", "定稿")), "im:message:send_as_bot");
+  await adapter.typing("oc_test");
   const path = join(dataDir, "private-file-name");
   writeFileSync(path, "fixture");
   for (const kind of ["image", "file"] as const) {
@@ -640,8 +641,8 @@ test("假飞书按端点校验发、回、编辑、表情、上传和加急的�
     ] })), "im:resource");
   }
   server.permissions.add("im:message:send_as_bot");
-  assert.ok((await adapter.edit!("oc_test", textId, output("permission-edit", "定稿"))).ok);
-  assert.ok((await adapter.edit!("oc_test", cardId, output("permission-card-edit", "定稿"))).ok);
+  assert.ok((await adapter.edit("oc_test", textId, output("permission-edit", "定稿"))).ok);
+  assert.ok((await adapter.edit("oc_test", cardId, output("permission-card-edit", "定稿"))).ok);
   assert.ok((await adapter.send(output("permission-reply", "reply", { replyTo: "om_permission_recent" }))).ok);
   assert.ok((await adapter.send(output("permission-send"))).ok);
   server.permissions.add("im:resource:upload");
@@ -649,7 +650,7 @@ test("假飞书按端点校验发、回、编辑、表情、上传和加急的�
     attachments: [{ kind, path, name: "private-file-name", mime: "application/octet-stream" }],
   }))).ok);
   server.permissions.add("im:message.reactions:write_only");
-  await adapter.typing!("oc_test");
+  await adapter.typing("oc_test");
   assert.equal(server.reactions.size, 1);
   server.permissions.delete("im:message.reactions:write_only");
   assert.ok((await adapter.send(output("permission-delete-reaction"))).ok);
@@ -1076,8 +1077,8 @@ test("流式 PATCH 等待最新内容生效，中间态合并，每条消息节�
   const { server, adapter } = await fixture(t);
   const [id] = ids(await adapter.send(output("stream", "正在起草", { partial: true })));
   assert.equal(server.messages.get(id)?.type, "interactive");
-  assert.equal(JSON.parse(server.messages.get(id)!.content).config.update_multi, true);
-  const update = (text: string, partial: boolean) => adapter.edit!("oc_test", id, output("edit", text, { partial }));
+  assert.equal(JSON.parse((server.messages.get(id) ?? assert.fail("Expected server.messages.get")).content).config.update_multi, true);
+  const update = (text: string, partial: boolean) => adapter.edit("oc_test", id, output("edit", text, { partial }));
   const first = await update("first", true);
   assert.deepEqual(ids(first), [id]);
   const results = await Promise.all([update("old", true), update("middle", true), update("final", false), update("late", true)]);
@@ -1086,15 +1087,15 @@ test("流式 PATCH 等待最新内容生效，中间态合并，每条消息节�
   assert.equal(edits.length, 2);
   assert.ok(edits[1].at - edits[0].at >= 175);
   assert.equal(edits[1].method, "PATCH");
-  assert.equal(JSON.parse(server.messages.get(id)!.content).body.elements[0].content, "final");
-  assert.deepEqual(ids(await adapter.edit!("oc_test", id, output("clear-final", ""))), [id]);
-  assert.equal(JSON.parse(server.messages.get(id)!.content).body.elements[0].content.trim(), "");
+  assert.equal(JSON.parse((server.messages.get(id) ?? assert.fail("Expected server.messages.get")).content).body.elements[0].content, "final");
+  assert.deepEqual(ids(await adapter.edit("oc_test", id, output("clear-final", ""))), [id]);
+  assert.equal(JSON.parse((server.messages.get(id) ?? assert.fail("Expected server.messages.get")).content).body.elements[0].content.trim(), "");
 });
 
 test("文本保持 PUT 原类型，编辑到 20 次后返回 unsupported", async t => {
   const { server, adapter } = await fixture(t);
   const [id] = ids(await adapter.send(output("text-edit")));
-  const change = (text: string, extra: Partial<OutboundMessage> = {}) => adapter.edit!("oc_test", id, output("edit-text", text, extra));
+  const change = (text: string, extra: Partial<OutboundMessage> = {}) => adapter.edit("oc_test", id, output("edit-text", text, extra));
   assert.equal(reason(await change("想换成卡片", { partial: true })), "unsupported");
   for (let index = 0; index < 20; index++) assert.equal((await change(`更新 ${index}`)).ok, true);
   assert.equal(reason(await change("第 21 次")), "unsupported");
@@ -1109,25 +1110,25 @@ test("编辑结果未知时按 1 秒、2 秒退避，并用这段时间收到的
   const [id] = ids(await adapter.send(output("edit-ambiguous", "开始", { partial: true })));
   let fail = 2;
   server.fault = req => req.method === "PATCH" && fail-- > 0 ? { status: 503 } : undefined;
-  const old = adapter.edit!("oc_test", id, output("edit-1", "中间态", { partial: true }));
+  const old = adapter.edit("oc_test", id, output("edit-1", "中间态", { partial: true }));
   await until(() => editRequests(server, id).length === 1);
-  const final = adapter.edit!("oc_test", id, output("edit-2", "定稿"));
+  const final = adapter.edit("oc_test", id, output("edit-2", "定稿"));
   assert.ok((await Promise.all([old, final])).every(result => result.ok));
   const requests = editRequests(server, id);
   assert.deepEqual(requests.map(req => JSON.parse(String(req.body.content)).body.elements[0].content), ["中间态", "定稿", "定稿"]);
   assert.ok(requests[1].at - requests[0].at >= 980);
   assert.ok(requests[2].at - requests[1].at >= 1_980);
-  assert.equal(JSON.parse(server.messages.get(id)!.content).body.elements[0].content, "定稿");
+  assert.equal(JSON.parse((server.messages.get(id) ?? assert.fail("Expected server.messages.get")).content).body.elements[0].content, "定稿");
 });
 
 test("三次编辑结果未知后返回 unknown，旧版 SQLite 记录和重启都不会封锁后续编辑", async t => {
   const { server, adapter, dataDir, options } = await fixture(t);
   const [id] = ids(await adapter.send(output("edit-unknown", "开始", { partial: true })));
   server.fault = req => req.method === "PATCH" ? { status: 503 } : undefined;
-  assert.equal(reason(await adapter.edit!("oc_test", id, output("edit-unknown", "最终稿"))), "unknown");
+  assert.equal(reason(await adapter.edit("oc_test", id, output("edit-unknown", "最终稿"))), "unknown");
   assert.equal(editRequests(server, id).length, 3);
   server.fault = undefined;
-  assert.ok((await adapter.edit!("oc_test", id, output("edit-next", "恢复后定稿"))).ok);
+  assert.ok((await adapter.edit("oc_test", id, output("edit-next", "恢复后定稿"))).ok);
   await adapter.stop();
   const db = new DatabaseSync(join(dataDir, "feishu.sqlite"));
   db.exec("ALTER TABLE edits ADD COLUMN uncertain INTEGER NOT NULL DEFAULT 1");
@@ -1136,7 +1137,7 @@ test("三次编辑结果未知后返回 unknown，旧版 SQLite 记录和重启�
   const restarted = createFeishuAdapter(options);
   t.after(() => restarted.stop());
   await restarted.start(collect().sink);
-  assert.ok((await restarted.edit!("oc_test", id, output("edit-restart", "重启后仍能编辑"))).ok);
+  assert.ok((await restarted.edit("oc_test", id, output("edit-restart", "重启后仍能编辑"))).ok);
 });
 
 test("普通定稿和仅带 topic 的短回复发文本，partial 即使在 text 模式也不会降级", async t => {
@@ -1156,8 +1157,8 @@ test("已有富文本发送记录按 post 类型 PUT，保留 Markdown 结构", 
   const db = new DatabaseSync(join(dataDir, "feishu.sqlite"));
   db.prepare("UPDATE parts SET msg_type='post' WHERE message_id=?").run(id);
   db.close();
-  server.messages.get(id)!.type = "post";
-  const edited = await adapter.edit!("oc_test", id, output("edit-post", "**富文本**"));
+  (server.messages.get(id) ?? assert.fail("Expected server.messages.get")).type = "post";
+  const edited = await adapter.edit("oc_test", id, output("edit-post", "**富文本**"));
   assert.deepEqual(ids(edited), [id]);
   const [request] = editRequests(server, id);
   assert.equal(request.method, "PUT");
@@ -1170,7 +1171,7 @@ test("typing 使用最新入站消息，只加一次，发出回复或 60 秒后
   await server.push(message("om_typing_1"));
   await server.push(message("om_typing_2"));
   await until(() => received.length === 2);
-  await Promise.all([adapter.typing!("oc_test"), adapter.typing!("oc_test")]);
+  await Promise.all([adapter.typing("oc_test"), adapter.typing("oc_test")]);
   assert.equal(server.reactions.size, 1);
   const additions = () => server.requests.filter(req => req.method === "POST" && req.path.endsWith("/reactions"));
   assert.equal(additions().length, 1);
@@ -1180,10 +1181,10 @@ test("typing 使用最新入站消息，只加一次，发出回复或 60 秒后
   assert.equal(server.reactions.size, 0);
   t.mock.method(globalThis, "setTimeout", (callback: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) =>
     nativeSetTimeout(callback, ms === 60_000 ? 40 : ms, ...args));
-  await adapter.typing!("oc_test");
+  await adapter.typing("oc_test");
   assert.equal(additions().length, 2);
   await until(() => server.reactions.size === 0, "typing expiry");
-  await adapter.typing!("oc_test");
+  await adapter.typing("oc_test");
   assert.equal(server.reactions.size, 1);
   await adapter.stop();
   assert.equal(server.reactions.size, 0);

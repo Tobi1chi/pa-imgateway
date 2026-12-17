@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -162,9 +163,9 @@ export function request(url: string | URL, options: {
       },
     }, (response) => {
       connected = true;
-      if (response.statusCode! < 200 || response.statusCode! >= 300) {
+      if ((response.statusCode ?? invariantFailure("Expected response.statusCode")) < 200 || (response.statusCode ?? invariantFailure("Expected response.statusCode")) >= 300) {
         response.destroy();
-        reject(new HttpError(response.statusCode!, response.headers["retry-after"]));
+        reject(new HttpError((response.statusCode ?? invariantFailure("Expected response.statusCode")), response.headers["retry-after"]));
       } else {
         resolve(response);
       }

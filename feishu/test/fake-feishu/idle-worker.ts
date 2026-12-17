@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { parentPort, workerData } from "node:worker_threads";
 import type { ServerOptions } from "node:https";
 import { FakeFeishu } from "./server.ts";
@@ -20,8 +21,8 @@ server.http.prependListener("request", (req, res) => {
     });
   }
   if (path.searchParams.has("probe")) {
-    parentPort!.postMessage({ connection: req.headers.connection, warmSocket: req.socket === warmSocket });
+    (parentPort ?? invariantFailure("Expected parentPort")).postMessage({ connection: req.headers.connection, warmSocket: req.socket === warmSocket });
   }
 });
 await server.start();
-parentPort!.postMessage(server.url);
+(parentPort ?? invariantFailure("Expected parentPort")).postMessage(server.url);

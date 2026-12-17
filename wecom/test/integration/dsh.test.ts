@@ -46,7 +46,7 @@ function boot(t: TestContext, wsUrl?: string, bus = true) {
     events() {
       if (!existsSync(eventsFile)) return [];
       return readFileSync(eventsFile, "utf8").split("\n").filter(Boolean)
-        .map(line => JSON.parse(line) as { kind: string; detail: any });
+        .map(line => JSON.parse(line) as { kind: string; detail: { messageIds: string[]; messageId: string; text: string; buttonId: string; key: string; id: string; ok: boolean; status: string; detail: string } });
     },
     async observed(kind: string) {
       try {

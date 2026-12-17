@@ -83,12 +83,12 @@ test("主动推送窗口、平台限流、未订阅和不支持的回执单独�
   reason(await adapter.send(m("no-sub")), "network");
   code = 40058;
   const invalid = reason(await adapter.send(m("invalid")), "unsupported");
-  assert.match(invalid!.detail, /40058.*test acknowledgement/);
+  assert.match((invalid ?? assert.fail("Expected invalid")).detail, /40058.*test acknowledgement/);
   code = -1;
   reason(await adapter.send(m("indeterminate")), "unknown");
   code = 846607;
   const limited = reason(await adapter.send(m("limited")), "rate-limited");
-  assert.ok(limited!.retryAfterMs! > 0);
+  assert.ok(((limited ?? assert.fail("Expected limited")).retryAfterMs ?? assert.fail("Expected limited")) > 0);
   code = 0;
   const sent = fake.requests(send).length;
   reason(await adapter.send(m("limited")), "rate-limited");
@@ -104,11 +104,11 @@ test("45009/45033 统一限流且重复触发逐次加长会话退避", async t 
   const db = new DatabaseSync(join(dataDir, "state.db"));
   try {
     db.prepare("UPDATE records SET value = ? WHERE kind = 'backoff'")
-      .run(JSON.stringify({ until: 0, interval: first!.retryAfterMs }));
+      .run(JSON.stringify({ until: 0, interval: (first ?? assert.fail("Expected first")).retryAfterMs }));
   } finally { db.close(); }
   code = 45033;
   const second = reason(await adapter.send(m("server-limit")), "rate-limited");
-  assert.ok(second!.retryAfterMs! > first!.retryAfterMs!);
+  assert.ok(((second ?? assert.fail("Expected second")).retryAfterMs ?? assert.fail("Expected second")) > ((first ?? assert.fail("Expected first")).retryAfterMs ?? assert.fail("Expected first")));
 });
 
 test("发送凭证失效后停止快速重连，未送达分片之后可以再发", async t => {
@@ -117,7 +117,7 @@ test("发送凭证失效后停止快速重连，未送达分片之后可以再�
   fake.configure(frame => frame.cmd === send && invalidate ? { code: 846601 } : undefined);
   reason(await adapter.send(m("auth")), "auth");
   assert.equal(states.at(-1)?.status, "needs-login");
-  assert.match(states.at(-1)!.detail!, /未开启长连接/);
+  assert.match(((states.at(-1) ?? assert.fail("Expected states.at")).detail ?? assert.fail("Expected states.at")), /未开启长连接/);
   const attempts = fake.requests(subscribe).length;
   await delay(60);
   assert.equal(fake.requests(subscribe).length, attempts);
@@ -157,7 +157,7 @@ test("超时、发送后断开和无连接各自保留正确的幂等状态", as
   reason(await r.adapter.send(m("disconnect", { text: "断线" })), "unknown");
   reason(await r.adapter.send(m("network-2")), "network");
   await until(() => r.states.at(-1)?.status === "connected");
-  r.fake.configure(() => {});
+  r.fake.configure(() => undefined);
   assert.ok((await r.adapter.send(m("network-2"))).ok);
   await r.adapter.stop();
   await r.start();
@@ -258,7 +258,7 @@ test("24 小时之前的入站既不开 typing，也不拿旧回调作被动回�
   const r = await rig(t);
   r.fake.message("old", "历史消息", { create_time: Math.floor(Date.now() / 1000) - 25 * 3600 });
   await until(() => r.messages.length);
-  await r.adapter.typing!(direct);
+  await r.adapter.typing(direct);
   assert.ok((await r.adapter.send(m("reply-old", { replyTo: r.messages[0].id }))).ok);
   assert.equal(r.fake.requests(reply).length, 0);
   assert.equal(r.fake.requests(send).length, 1);

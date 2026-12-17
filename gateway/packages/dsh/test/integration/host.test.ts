@@ -10,11 +10,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { Store } from "../../../core/src/store.ts";
-import type { ApprovalOutcome, InboundAction, OutboundMessage, UserMessage } from "../../../core/src/index.ts";
+import type { ApprovalOutcome, InboundAction, UserMessage } from "../../../core/src/index.ts";
 import type { SentItem } from "../../../conformance/src/index.ts";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
-const nodeModules = join(root, "node_modules");
+const nodeModules = process.env.PA_TEST_DSH_NODE_MODULES ?? join(root, "node_modules");
 const dsh = join(nodeModules, "@deepseek-ai/dsh/lib/bin.js");
 const cli = join(root, "packages/dsh/lib/bin/pa-imgateway.js");
 const fixture = fileURLToPath(new URL("./fixture.ts", import.meta.url));
@@ -650,7 +650,7 @@ test("无总线时 im_send 的选项作为主会话来信，回复引用原按�
   const card = await app.find("任选其一");
   assert.equal(card.message.topic, "choice");
   assert.deepEqual(card.message.buttons?.map(button => button.label), ["确认", "稍后"]);
-  await app.cmd("click", { id: card.messageId, button: card.message.buttons![0].id });
+  await app.cmd("click", { id: card.messageId, button: card.message.buttons[0].id });
   await nextTurnEnd(app, asked);
   const reply = (await app.find("收到 [点了按钮] 确认")).message;
   assert.equal(reply.conversation, "options-group");
@@ -747,7 +747,7 @@ test("EMPTY_RESPONSE 由最后一个成功工具决定是否提示原群，失�
     const after = await nextTurnEnd(app, before);
     assert.equal(after.turnEnds.at(-1)?.code, "EMPTY_RESPONSE");
     assert.deepEqual(after.toolResults.slice(before.toolResults.length), results);
-    const failureKey = `im-failure:pa-main:${after.turnEnds.at(-1)!.turn}`;
+    const failureKey = `im-failure:pa-main:${(after.turnEnds.at(-1) ?? assert.fail("Expected after.turnEnds.at")).turn}`;
     if (notice) await app.wait(async () => (await app.sent()).some(item => item.message.key === failureKey), "原群没有收到失败提示");
     const failures = (await app.sent()).filter(item => item.message.key === failureKey).map(({ message }) => [
       message.conversation, message.replyTo, message.text,
@@ -823,7 +823,7 @@ test("真 DSH 通过 paAgentmsg 原样 steer 按钮 ID，回原群聊，失败�
     key: cardKey, text: "用按钮确认", inReplyTo: source, urgent: false, buttons: [{ id: "confirm", label: "确认" }],
   })).delivered, true);
   const card = await app.find("用按钮确认");
-  await app.cmd("click", { id: card.messageId, button: card.message.buttons![0].id });
+  await app.cmd("click", { id: card.messageId, button: (card.message.buttons ?? assert.fail("Expected card.message.buttons"))[0].id });
   const reply = await app.find("收到 按钮 confirm");
   assert.equal(reply.message.conversation, "button-group");
   assert.equal(reply.message.replyTo, card.messageId);
@@ -856,7 +856,7 @@ test("真 DSH 工具 ask 由卡片同意、拒绝、超时，参数打码且中�
     assert.equal(card.message.text.split("发一条测试消息").length - 1, 1);
     assert.match(card.message.text, /工具：fixture_send\n\n[^\n]+内没回的话，我就先不做。$/);
     assert(!card.message.text.includes("伪造值不可展示"));
-    if (index < 2) await app.cmd("click", { id: card.messageId, button: card.message.buttons![index].id });
+    if (index < 2) await app.cmd("click", { id: card.messageId, button: (card.message.buttons ?? assert.fail("Expected card.message.buttons"))[index].id });
     await app.wait(async () => (await app.stats()).decisions.length > index, "审批没有结果");
     assert.equal((await app.stats()).decisions[index], expected);
     await app.wait(async () => (await app.sent()).filter(item => item.message.text === "审批轮结束").length > index, "没有最终回复");
@@ -903,7 +903,7 @@ test("SIGKILL 后 DSH 恢复历史、作废审批并补发队列", { timeout: 35
   assert(!(await app.sent()).some(item => item.message.buttons?.length && item.message.presentation?.kind === "approval"));
   await app.cmd("say", "还记得吗");
   await app.find("记得星星");
-  assert.equal(env.fake.requests.at(-1)!.filter(message => message.role === "user" && message.content === "记住星星").length, 1);
+  assert.equal((env.fake.requests.at(-1) ?? assert.fail("Expected env.fake.requests.at")).filter(message => message.role === "user" && message.content === "记住星星").length, 1);
   assert.deepEqual(await app.stop(), [0, null]);
 });
 
@@ -913,7 +913,7 @@ test("子 agent 的工具 ask 也交给通道，回复继续留在子会话", { 
   await env.pair(app);
   await app.cmd("subagent");
   const card = await app.card();
-  await app.cmd("click", { id: card.messageId, button: card.message.buttons![0].id });
+  await app.cmd("click", { id: card.messageId, button: (card.message.buttons ?? assert.fail("Expected card.message.buttons"))[0].id });
   await app.wait(async () => (await app.stats()).executions === 1, "子 agent 的工具未获准");
   assert.deepEqual((await app.stats()).decisions, ["allowed-once"]);
   assert(!(await app.sent()).some(item => item.message.text === "审批轮结束"));

@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { readdir, rmdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { botRequest, checkBot, isAuth } from "./api.ts";
@@ -44,11 +45,11 @@ async function pruneMedia(dir: string, days: number, now: number): Promise<void>
 
 type Outbound = ReturnType<typeof createOutbound>;
 
-export function createWeixinAdapter(options: AdapterOptions): ChannelAdapter {
+export function createWeixinAdapter(options: AdapterOptions): ChannelAdapter & Required<Pick<ChannelAdapter, "typing">> {
   return createAdapter(options);
 }
 
-export function createAdapter(options: AdapterOptions & { onAttempt?: (key: string, info: SendDiagnostic) => void }): ChannelAdapter {
+export function createAdapter(options: AdapterOptions & { onAttempt?: (key: string, info: SendDiagnostic) => void }): ChannelAdapter & Required<Pick<ChannelAdapter, "typing">> {
   const { dataDir, logger, onAttempt } = options;
   const config = readConfig(dataDir, options.config);
   const now = options.now ?? Date.now;
@@ -151,8 +152,9 @@ export function createAdapter(options: AdapterOptions & { onAttempt?: (key: stri
                 poll = new AbortController();
               }
               const batchSignal = AbortSignal.any([signal, poll.signal]);
-              let row: ReturnType<State["pending"]>;
-              while (!signal.aborted && (row = state.pending(id))) {
+              while (!signal.aborted) {
+                const row = state.pending(id);
+                if (!row) break;
                 const message = JSON.parse(row.raw);
                 if (message.message_type !== 2 && !(Number(message.delete_time_ms) > 0)) {
                   const conversation = conversationOf(message);
@@ -188,7 +190,7 @@ export function createAdapter(options: AdapterOptions & { onAttempt?: (key: stri
                 if (response.msgs !== undefined && !Array.isArray(response.msgs)) throw new Error();
                 const messages = response.msgs ?? [];
                 if (Number.isFinite(response.longpolling_timeout_ms)) {
-                  timeout = Math.max(1_000, Math.min(120_000, response.longpolling_timeout_ms!));
+                  timeout = Math.max(1_000, Math.min(120_000, (response.longpolling_timeout_ms ?? invariantFailure("Expected response.longpolling_timeout_ms"))));
                 }
                 state.storeBatch(id, messages.map((message) => ({ key: messageKey(message), message })),
                   typeof response.get_updates_buf === "string" ? response.get_updates_buf : undefined, now());

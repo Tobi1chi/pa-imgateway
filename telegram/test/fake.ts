@@ -27,7 +27,7 @@ export function update(updateId: number, fields: Partial<Message> = {}): Update 
   };
 }
 
-export function callback(updateId: number, data: string, message = update(3).message!): Update {
+export function callback(updateId: number, data: string, message = update(3).message): Update {
   return {
     update_id: updateId,
     callback_query: { id: `callback-${updateId}`, from: user, data, message, chat_instance: "fake" },
@@ -53,7 +53,12 @@ export function reject(response: ServerResponse, errorCode: number, description:
 export interface Call {
   method: string;
   // The fake server records arbitrary test payloads and returns only synthetic responses.
-  body: Record<string, any>;
+  body: Record<string, unknown> & {
+    chat_id: number; caption_entities: { type: string }[]; file_id: string; filePath: string; text: string; caption: string; offset: number; timeout: number; limit: number
+    reply_parameters: { message_id: number }
+    reply_markup: { inline_keyboard: { text: string; callback_data: string; style?: string }[][] }
+    rich_message: { blocks: { type: string; text: string }[]; markdown: string }
+  };
   multipart?: string;
   at: number;
   socketId: number;
@@ -87,7 +92,7 @@ function socketsOn(server: Server) {
 
 function parseMultipart(multipart: string, type: string): Call["body"] {
   const boundary = type.split("boundary=")[1];
-  const body: Call["body"] = {};
+  const body = {} as Call["body"];
   for (const part of multipart.split(`--${boundary}`)) {
     const split = part.indexOf("\r\n\r\n");
     if (split < 0) continue;
@@ -161,7 +166,7 @@ export class FakeBot {
   private async handle(req: IncomingMessage, res: ServerResponse) {
     const path = req.url ?? "";
     const filePath = /^\/file\/bot[^/]+\/(.*)$/.exec(path)?.[1];
-    const method = filePath ? "download" : path.split("/").at(-1)!;
+    const method = filePath ? "download" : (path.split("/").at(-1) ?? assert.fail("Expected path.split"));
     const type = req.headers["content-type"] ?? "";
     const multipartRequest = type.startsWith("multipart/");
     const chunks: Buffer[] = [];
@@ -173,7 +178,7 @@ export class FakeBot {
     const multipart = multipartRequest ? raw : undefined;
     const body = filePath ? { filePath: decodeURIComponent(filePath) }
       : multipart ? parseMultipart(multipart, type) : raw ? JSON.parse(raw) : {};
-    const call = { method, body, multipart, at: Date.now(), socketId: req.socket.remotePort! };
+    const call = { method, body, multipart, at: Date.now(), socketId: (req.socket.remotePort ?? assert.fail("Expected req.socket.remotePort")) };
     this.calls.push(call);
     const hook = this.hooks.get(method);
     if (hook) await hook(call, res);
@@ -307,7 +312,7 @@ export async function fakeConnect(t: TestContext, apiPort: number) {
   const controls = { refuse: 0, hang: false, closed: 0 };
   server.on("connect", (req, stream, head) => {
     const socket = stream as Socket;
-    records.push({ target: req.url!, authenticated: Boolean(req.headers["proxy-authorization"]) });
+    records.push({ target: (req.url ?? assert.fail("Expected req.url")), authenticated: Boolean(req.headers["proxy-authorization"]) });
     socket.once("close", () => controls.closed++);
     if (controls.hang) {
       socket.once("end", () => socket.destroy());

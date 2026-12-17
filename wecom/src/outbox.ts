@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { Options } from "./config.ts";
 import { cardCopy, templateCard, type Card } from "./cards.ts";
-import { Delivery, failure, publicResult, stopped, type AttemptResult } from "./delivery.ts";
+import { type Delivery, failure, publicResult, stopped, type AttemptResult } from "./delivery.ts";
 import type { Choices } from "./inbox.ts";
 import { inspectAttachment, readUpload, type Upload } from "./media.ts";
 import { destination, markdown, streamBody } from "./protocol.ts";
-import { day, Store, type ReplyTarget } from "./store.ts";
+import { day, type Store, type ReplyTarget } from "./store.ts";
 import { cardSubtitle, splitMarkdown } from "./text.ts";
 import type { Button, OutboundMessage, SendResult } from "./types.ts";
 import { passiveRejections } from "./wire.ts";

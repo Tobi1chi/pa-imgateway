@@ -8,7 +8,7 @@ export function approvalFile(tool: string, raw: string): string | undefined {
     ? typeof args?.input === "string" ? args.input.match(/^\*\*\* (?:Add|Update|Delete) File: ([^\r\n]+)/m)?.[1] : undefined
     : args?.file_path;
   if (typeof path !== "string") return;
-  const name = path.trim().split(/[\\/]/).at(-1)?.replace(/[\u0000-\u001f]/g, " ");
+  const name = path.trim().split(/[\\/]/).at(-1)?.replace(/[[\p{Cc}&&\p{ASCII}]--\u007f]/gv, " ");
   if (!name) return;
   const chars = [...name];
   return chars.length > 40 ? chars.slice(0, 39).join("") + "…" : name;

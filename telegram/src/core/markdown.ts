@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { Lexer, marked, type MarkedToken, type Token, type Tokens } from "marked";
 import type { InputRichBlock, MessageEntity, RichText } from "@grammyjs/types";
 
@@ -156,7 +157,7 @@ class Classic {
   private span(type: Mark | "blockquote" | "text_link", offset: number, end: number, value?: string) {
     if (end <= offset || !this.text.slice(offset, end).trim()) return;
     this.entities.push(type === "text_link"
-      ? { type, offset, length: end - offset, url: value! }
+      ? { type, offset, length: end - offset, url: (value ?? invariantFailure("Expected value")) }
       : { type, offset, length: end - offset });
   }
 
@@ -172,7 +173,7 @@ class Classic {
 function width(text: string): number {
   let result = 0;
   for (const char of text) {
-    const cp = char.codePointAt(0)!;
+    const cp = char.codePointAt(0) ?? invariantFailure("Expected char.codePointAt");
     if (/\p{Mark}|\p{Default_Ignorable_Code_Point}/u.test(char)) continue;
     const wide = cp >= 0x1100 && (cp <= 0x115f || cp === 0x2329 || cp === 0x232a
       || (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) || (cp >= 0xac00 && cp <= 0xd7a3)
@@ -271,6 +272,7 @@ function renderRich(document: Block[]): { blocks: InputRichBlock<never>[]; inter
               ...(index === 0 ? { is_header: true } : {}),
             }))) };
       }
+      throw new Error("Unknown rich block");
     });
   }
 

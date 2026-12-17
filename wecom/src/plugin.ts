@@ -9,7 +9,7 @@ export interface Config { dataDir?: string }
 interface PluginContext {
   get(name: "paImGateway"): {
     register(adapter: ChannelAdapter): () => void;
-    unavailable?(id: string, detail: string): (() => void) | void;
+    unavailable?(id: string, detail: string): (() => void) | undefined;
   };
   effect(run: () => void | (() => void | Promise<void>)): void;
   logger(name: string): Record<"info" | "warn" | "error", (message: string) => void>;

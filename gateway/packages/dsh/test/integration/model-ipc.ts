@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 // Preloaded only for the no-network variant of the DSH integration tests.
 let serial = 0;
 globalThis.fetch = async (input, init) => {
@@ -18,7 +19,7 @@ globalThis.fetch = async (input, init) => {
   process.on("message", onMessage);
   request.signal.addEventListener("abort", abort, { once: true });
   try {
-    process.send!({ fixtureModelId: id, raw }, (error: Error | null) => { if (error) reject(error); });
+    (process.send ?? invariantFailure("Expected process.send")).bind(process)({ fixtureModelId: id, raw }, (error: Error | null) => { if (error) reject(error); });
     return new Response(await promise, { headers: { "Content-Type": "text/event-stream" } });
   } finally {
     process.off("message", onMessage);

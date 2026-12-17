@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -44,14 +45,17 @@ export const NEVER = Number.MAX_SAFE_INTEGER;
 
 export function parse<T>(json: string): T { return JSON.parse(json) as T; }
 
+import {channel as diagnostic} from "node:diagnostics_channel";
 export function enqueue(store: Store, job: Job, now: number, part?: { seq: number; route: Route }): boolean {
   const channel = job.destination?.channel ?? job.preferChannel ?? store.get<{ channel: string }>(
     "SELECT s.channel FROM seen s JOIN binding b USING(channel, account, senderId) ORDER BY s.inboundSeq DESC LIMIT 1",
   )?.channel ?? null;
-  return !!store.run(
+  const inserted=!!store.run(
     "INSERT OR IGNORE INTO outbox (key, payload, urgent, due, channel, orderSeq, partRoute) VALUES (?, ?, ?, ?, ?, ?, ?)",
     job.key, JSON.stringify(job), Number(job.urgent), now, channel, part?.seq ?? null, part ? JSON.stringify(routeOf(part.route)) : null,
   ).changes;
+  diagnostic("pa.trace").publish({action:"gateway.queue",deliveryId:job.key,status:inserted?"queued":"duplicate"});
+  return inserted;
 }
 
 export class Store {
@@ -175,8 +179,8 @@ export class Store {
   }
 
   nextInboundSeq(): number {
-    return this.get<{ seq: number }>(`SELECT MAX(
-      COALESCE((SELECT MAX(seq) FROM inbox),0), COALESCE((SELECT MAX(inboundSeq) FROM seen),0)) + 1 AS seq`)!.seq;
+    return (this.get<{ seq: number }>(`SELECT MAX(
+      COALESCE((SELECT MAX(seq) FROM inbox),0), COALESCE((SELECT MAX(inboundSeq) FROM seen),0)) + 1 AS seq`) ?? invariantFailure("Expected this.get")).seq;
   }
 
   inboundSource(id: string): { dispatch: string | null; destination?: Destination } | undefined {

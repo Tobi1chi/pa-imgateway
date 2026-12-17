@@ -7,6 +7,7 @@ import { isIP, Socket } from "node:net";
 import { Readable, type Duplex } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { connect as tlsConnect } from "node:tls";
+import { Headers, Response, type RequestInit } from "node-fetch";
 import { Api, HttpError, type RawApi } from "grammy";
 import { apiUrl, resolveProxy, settings } from "./config.ts";
 import type { TelegramAdapterOptions } from "./types.ts";
@@ -91,7 +92,7 @@ function socksDestination(target: URL): Buffer {
     const parts = right === undefined ? first : [...first, ...Array<string>(8 - first.length - last.length).fill("0"), ...last];
     const address = Buffer.alloc(17);
     address[0] = 4;
-    parts.forEach((value, index) => address.writeUInt16BE(Number.parseInt(value, 16), 1 + index * 2));
+    parts.forEach((value, index) => { address.writeUInt16BE(Number.parseInt(value, 16), 1 + index * 2); });
     return address;
   }
   const domain = Buffer.from(host);
@@ -104,8 +105,9 @@ async function socksTunnel(proxy: URL, target: URL, signal: AbortSignal): Promis
   // Between SOCKS frames there may be no pending read to consume an error.
   socket.on("error", () => {});
   const read = async (size: number): Promise<Buffer> => {
-    let chunk: Buffer | null;
-    while ((chunk = socket.read(size)) === null || chunk.length < size) {
+    while (true) {
+      const chunk: Buffer | null = socket.read(size);
+      if (chunk && chunk.length >= size) return chunk;
       if (socket.destroyed || socket.readableEnded) throw new TransportError(true, true);
       const cancel = new AbortController();
       const waiting = AbortSignal.any([signal, cancel.signal]);
@@ -119,7 +121,6 @@ async function socksTunnel(proxy: URL, target: URL, signal: AbortSignal): Promis
         cancel.abort();
       }
     }
-    return chunk;
   };
 
   try {
@@ -258,7 +259,7 @@ async function withDeadline<T>(outside: AbortSignal, ms: number, task: (signal: 
 export type GrammySignal = NonNullable<Parameters<RawApi["sendMessage"]>[1]>;
 
 interface FetchInit {
-  signal?: GrammySignal;
+  signal?: RequestInit["signal"];
   method?: string;
   headers?: http.OutgoingHttpHeaders;
   body?: string | Readable;
@@ -290,7 +291,13 @@ export class TelegramTransport {
     this.api = new Api(this.token, {
       apiRoot: this.root,
       timeoutSeconds: Math.max(this.config.pollTimeoutSeconds + 6, Math.ceil(this.transferTimeout(maxUploadBytes) / 1000) + 1),
-      fetch: this.fetchJson,
+      fetch: async (input, init) => {
+        if (typeof input !== "string" && !(input instanceof URL)) throw new TransportError();
+        const body = init?.body;
+        if (body != null && typeof body !== "string" && !(body instanceof Readable)) throw new TransportError();
+        return this.fetchJson(input, { method: init?.method, headers: Object.fromEntries(new Headers(init?.headers)),
+          signal: init?.signal ?? undefined, body: body ?? undefined });
+      },
     }).raw;
   }
 
@@ -326,9 +333,10 @@ export class TelegramTransport {
       throw new TransportError(false, false, status >= 200 && status < 300 &&
         !signal.aborted && connectionErrors.has(errorCode(error) ?? ""));
     }
-    let payload;
+    const bytes = Buffer.concat(chunks);
+    let payload: { ok: boolean; error_code: number; description?: string; parameters?: { retry_after?: number } };
     try {
-      payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      payload = JSON.parse(bytes.toString("utf8"));
     } catch {
       // A missing API method may come from an HTTP router instead of the Bot API.
       if (status === 404) throw new ApiError(404);
@@ -341,7 +349,7 @@ export class TelegramTransport {
     if (payload?.ok !== true || !("result" in payload) || status < 200 || status >= 300) {
       throw new TransportError();
     }
-    return { json: async () => payload };
+    return new Response(bytes, { status });
   }
 
   async call<T>(
@@ -351,8 +359,8 @@ export class TelegramTransport {
     try {
       // grammY types its polyfill, but accepts any signal with abort listeners at runtime.
       return await withDeadline(signal, timeoutMs, request => execute(this.api, request as unknown as GrammySignal));
-    } catch (error) {
-      if (error instanceof HttpError) error = error.error;
+    } catch (cause) {
+      const error = cause instanceof HttpError ? cause.error : cause;
       if (error instanceof ApiError || error instanceof TransportError) throw error;
       throw new TransportError();
     }

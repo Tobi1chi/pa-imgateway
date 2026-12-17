@@ -115,7 +115,8 @@ test("进程异常退出后可直接接管轮询锁", { timeout: 6_000 }, async 
   const stateModule = new URL("../src/state.ts", import.meta.url).href;
   const child = spawn(process.execPath, ["--input-type=module", "-e", `
     import { acquireLock } from ${JSON.stringify(stateModule)};
-    acquireLock(process.argv[1]);
+    // Keep the SQLite handle reachable until SIGKILL. Exit handlers cannot run on SIGKILL.
+    process.once("exit", acquireLock(process.argv[1]));
     console.log("锁已取得");
     setInterval(() => {}, 1000);
   `, dataDir], { stdio: ["ignore", "pipe", "pipe"] });
@@ -196,7 +197,7 @@ test("trial 演示文字和语音转写回显、按钮、长文、图片及脱�
   assert.match(long, /示例链接（https:\/\/example.com\/）/);
   const numbers = [...long.matchAll(/第 (\d+) 段/g)].map((match) => Number(match[1]));
   assert.ok(numbers.length > 3 && numbers.every((n, i) => n === i + 1));
-  assert.equal(items.at(-1).type, 2);
+  assert.equal(items.at(-1)?.type, 2);
   const png = readFileSync(join(dir, "trial-demo", "试用.png"));
   assert.equal(png.readUInt32BE(16), 320);
   assert.equal(png.readUInt32BE(20), 320);

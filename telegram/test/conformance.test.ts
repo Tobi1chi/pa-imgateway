@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { access, rmdir } from "node:fs/promises";
-import { resolve } from "node:path";
-import { test, type TestContext } from "node:test";
-import { pathToFileURL } from "node:url";
+import { rmdir } from "node:fs/promises";
+import type { TestContext } from "node:test";
+import { suite } from "../../test/conformance.ts";
 import type { Message, Update } from "@grammyjs/types";
 import type { Attachment, ChannelAdapter, OutboundMessage, SendResult } from "../src/core/index.ts";
 import { bot, callback, dm, eventually, fakeConnect, fixture, group, reject, untilClosed, update, user, type Call } from "./fake.ts";
@@ -23,7 +22,7 @@ function aliasTable(defaultAlias: string, defaultId: number, nextId: () => numbe
     has: (alias: string) => aliases.has(alias),
     id(alias: string) {
       if (!aliases.has(alias)) aliases.set(alias, nextId());
-      return aliases.get(alias)!;
+      return (aliases.get(alias) ?? assert.fail("Expected aliases.get"));
     },
     alias(id: string | number) {
       return [...aliases].find(([, value]) => String(value) === String(id))?.[0] ?? String(id);
@@ -87,9 +86,9 @@ async function createHarness({ t, dataDir }: { t: TestContext; dataDir: string }
       },
       edit: (conversation, id, message) => {
         const idOnPlatform = chatId(conversation);
-        return actual.edit!(idOnPlatform, id, { ...message, conversation: idOnPlatform });
+        return actual.edit(idOnPlatform, id, { ...message, conversation: idOnPlatform });
       },
-      typing: conversation => actual.typing!(chatId(conversation)),
+      typing: conversation => actual.typing(chatId(conversation)),
     };
   }
 
@@ -101,8 +100,8 @@ async function createHarness({ t, dataDir }: { t: TestContext; dataDir: string }
     const from = { ...user, id: senders.id(options.senderId ?? "user"), first_name: options.senderName ?? user.first_name };
     const message = update(id, { ...fields, chat, from });
     if (options.replyTo) {
-      message.message!.reply_to_message = {
-        ...update(Number(options.replyTo), { chat }).message!, reply_to_message: undefined,
+      (message.message ?? assert.fail("Expected message.message")).reply_to_message = {
+        ...(update(Number(options.replyTo), { chat }).message ?? assert.fail("Expected update")), reply_to_message: undefined,
       };
     }
     const fullId = `telegram:${bot.id}:${chat.id}:${id}`;
@@ -174,7 +173,8 @@ async function createHarness({ t, dataDir }: { t: TestContext; dataDir: string }
         const data = keyboard?.flat().find(button => button.text === label)?.callback_data;
         assert(sent && data);
         const id = ++nextUpdate;
-        const message = update(id, { message_id: Number(messageId), chat: { ...dm, id: sent.body.chat_id } }).message!;
+        const message = update(id, { message_id: Number(messageId), chat: { ...dm, id: sent.body.chat_id } }).message;
+        assert.ok(message != null);
         api.add(callback(id, data, message));
       },
       sent: () => api.calls.flatMap(call => call.messageId === undefined ? [] : [snapshot(call, String(call.messageId))]),
@@ -208,18 +208,7 @@ async function createHarness({ t, dataDir }: { t: TestContext; dataDir: string }
   };
 }
 
-const override = process.env.PA_CONFORMANCE_SUITE;
-const suite = override ? pathToFileURL(resolve(override))
-  : new URL("../../gateway/packages/conformance/src/index.ts", import.meta.url);
-const available = await access(suite).then(() => true, (error: NodeJS.ErrnoException) => {
-  if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
-  throw error;
-});
-if (available) {
-  const { defineConformance } = await import(suite.href) as {
-    defineConformance(name: string, create: typeof createHarness): void;
-  };
-  defineConformance("Telegram 通道一致性", createHarness);
-} else {
-  test("Telegram 通道一致性", { skip: "找不到网关一致性套件，可用 PA_CONFORMANCE_SUITE 指定源码入口。" }, () => {});
-}
+const { defineConformance } = await import(suite.href) as {
+  defineConformance(name: string, create: typeof createHarness): void;
+};
+defineConformance("Telegram 通道一致性", createHarness);

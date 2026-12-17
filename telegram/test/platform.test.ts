@@ -188,8 +188,8 @@ test("环境代理格式坏了，通道上报 failed 并说明怎样修", async 
   const input = sink();
   await channel.start(input.consumer);
   assert.equal(input.states[0].status, "failed");
-  assert.match(input.states[0].detail!, /TELEGRAM_PROXY.*代理地址格式不对/);
-  assert(!input.states[0].detail!.includes("fake-password"));
+  assert.match((input.states[0].detail ?? assert.fail("Expected input.states")), /TELEGRAM_PROXY.*代理地址格式不对/);
+  assert(!(input.states[0].detail ?? assert.fail("Expected input.states")).includes("fake-password"));
   assert.equal(api.calls.length, 0);
 });
 
@@ -202,7 +202,7 @@ test("打不开 SQLite 时指出状态目录，并停止发起轮询", async t =
   await channel.start(input.consumer);
   const state = await eventually(() => input.states[0]);
   assert.equal(state.status, "failed");
-  assert.match(state.detail!, /状态目录可写/);
+  assert.match((state.detail ?? assert.fail("Expected state.detail")), /状态目录可写/);
   assert.deepEqual(api.calls.map(call => call.method), ["getMe"]);
 });
 
@@ -291,7 +291,7 @@ test("DSH 插件配置不全则 unavailable；卸载先注销，再等待 stop",
 
   apply(ctx, { dataDir: directory });
   assert.deepEqual(states, ["unavailable:telegram"]);
-  await disposers.pop()!();
+  await (disposers.pop() ?? assert.fail("Expected disposers.pop"))();
   const path = join(directory, "pa-imgateway", "telegram");
   await mkdir(path, { recursive: true });
   await writeFile(join(path, "config.json"), JSON.stringify(config), { mode: 0o600 });
@@ -299,6 +299,6 @@ test("DSH 插件配置不全则 unavailable；卸载先注销，再等待 stop",
   assert.deepEqual(states, ["unavailable:telegram", "available", "register"]);
   assert.equal(api.calls.length, 0);
   assert.equal(registered?.capabilities.idempotentSend, true);
-  await disposers.pop()!();
+  await (disposers.pop() ?? assert.fail("Expected disposers.pop"))();
   assert.deepEqual(states.slice(-2), ["unregister", "stop"]);
 });

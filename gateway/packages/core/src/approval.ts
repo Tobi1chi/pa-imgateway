@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { approvalCopy } from "./approval-copy.ts";
 import { enqueue, parse, routeOf, type ApprovalRow, type Job, type Receipt, type Route, type Store } from "./store.ts";
@@ -164,7 +165,7 @@ export class Approvals {
   private answer(row: ApprovalRow, button: string, actor: string, route: Route) {
     if (row.state === "pending" && row.deadline <= this.now()) {
       this.finish(row, "rejected", "等太久没动静，我就先不做了");
-      row = this.store.get<ApprovalRow>("SELECT * FROM approval WHERE id=?", row.id)!;
+      row = (this.store.get<ApprovalRow>("SELECT * FROM approval WHERE id=?", row.id) ?? invariantFailure("Expected this.store.get"));
     }
     if (row.state === "done") {
       if (row.actor || row.hinted) return;

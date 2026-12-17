@@ -6,7 +6,7 @@ export const name = "pa-imgateway-feishu";
 export const inject = ["paImGateway"];
 
 interface PluginContext {
-  paImGateway: PaImGateway & { unavailable?(id: "feishu", detail: string): void | (() => void) };
+  paImGateway: PaImGateway & { unavailable?(id: "feishu", detail: string): undefined | (() => void) };
   logger?: Record<Parameters<NonNullable<FeishuOptions["log"]>>[0], (message: string) => void>;
   effect(execute: () => () => void | Promise<void>): unknown;
 }

@@ -28,7 +28,7 @@ test("start 不等待认证，心跳漏回执后无限重连，被顶下线后�
   await until(() => r.states.at(-1)?.status === "connected");
   r.fake.event("disconnected_event");
   await until(() => r.states.at(-1)?.status === "failed");
-  assert.match(r.states.at(-1)!.detail!, /另一个程序.*重启 PA/);
+  assert.match(((r.states.at(-1) ?? assert.fail("Expected r.states.at")).detail ?? assert.fail("Expected r.states.at")), /另一个程序.*重启 PA/);
   const connections = subscriptions;
   await delay(100);
   assert.equal(subscriptions, connections);
@@ -54,7 +54,7 @@ test("凭证错误慢重试并净化日志，其他订阅错误指数重试", as
   assert.equal(attempts, 1);
   await until(() => r.states.at(-1)?.status === "connected");
   assert.deepEqual(r.states.map(state => state.status), ["needs-login", "reconnecting", "connected"]);
-  assert.match(r.states[0].detail!, /Bot ID 和 Secret/);
+  assert.match((r.states[0].detail ?? assert.fail("Expected r.states")), /Bot ID 和 Secret/);
   assert.ok(logs.every(line => !line.includes(r.options.secret)));
 });
 
@@ -172,7 +172,7 @@ test("混合、引用、语音、未知类型、视频，附件解密和下载�
   r.fake.message("unknown", "", { msgtype: "future" });
   r.fake.message("group", "@我的 帮手　你好", group);
   await until(() => r.messages.length === 8);
-  const get = (id: string) => r.messages.find(m => m.id === `wecom:fixture:${id}`)!;
+  const get = (id: string) => r.messages.find(m => m.id === `wecom:fixture:${id}`) ?? assert.fail("missing fixture message " + id);
   assert.equal(get("mixed").text, "> 引用\n> 第二行\n> [文件]\n\n一\n二");
   assert.equal(get("mixed").at, "2023-11-14T22:13:20.000Z");
   const [image, quoteFile] = get("mixed").attachments;

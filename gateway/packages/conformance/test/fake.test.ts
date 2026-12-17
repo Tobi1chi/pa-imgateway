@@ -11,7 +11,8 @@ class SpoolingFake extends FakeAdapter {
   private pumping?: Promise<void>;
 
   async start(sink: ChannelSink) {
-    const db = this.db = new DatabaseSync(join(this.platform.directory, "spool.sqlite"));
+    const db = new DatabaseSync(join(this.platform.directory, "spool.sqlite"));
+    this.db = db;
     db.exec("CREATE TABLE IF NOT EXISTS queued (id TEXT PRIMARY KEY, payload TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)");
     const pump = () => {
       if (this.pumping) return;

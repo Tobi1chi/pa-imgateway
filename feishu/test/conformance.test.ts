@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { suite } from "../../test/conformance.ts";
 import { setTimeout as delay } from "node:timers/promises";
-import { test } from "node:test";
 import { createFeishuAdapter } from "../src/index.ts";
 import type { ChannelAdapter, OutboundMessage } from "../src/types.ts";
 import { APP_ID, BOT_ID, FAKE_SECRET, FakeFeishu, envelope, message } from "./fake-feishu/server.ts";
@@ -19,14 +16,8 @@ interface Injection {
 const failures = ["rate-limited", "auth", "network", "unsupported", "unknown", "timeout"] as const;
 type Failure = typeof failures[number];
 
-const suite = process.env.PA_TEST_HOST ? pathToFileURL(resolve(process.env.PA_TEST_HOST, "packages/conformance/src/index.ts")) :
-  new URL("../../gateway/packages/conformance/src/index.ts", import.meta.url);
-if (existsSync(suite)) {
-  const { defineConformance } = await import(suite.href);
-  defineConformance("Feishu adapter / host conformance", harness, { timeoutMs: 5_000, failures, ack: "durable-spool" });
-} else {
-  test("Feishu adapter / host conformance", { skip: "未找到 ../gateway/packages/conformance/src/index.ts" }, () => {});
-}
+const { defineConformance } = await import(suite.href);
+defineConformance("Feishu adapter / host conformance", harness, { timeoutMs: 5_000, failures, ack: "durable-spool" });
 
 async function harness({ dataDir }: { dataDir: string }) {
   const server = new FakeFeishu();
@@ -67,7 +58,7 @@ async function harness({ dataDir }: { dataDir: string }) {
         return result;
       },
       edit: async (conversation, id, m) => {
-        const result = await adapter.edit!(toWire(conversation), id, { ...m, conversation: toWire(conversation) });
+        const result = await adapter.edit(toWire(conversation), id, { ...m, conversation: toWire(conversation) });
         if (result.ok) {
           const edit = server.edits.findLast(entry => entry.id === id);
           assert(edit);
@@ -82,7 +73,7 @@ async function harness({ dataDir }: { dataDir: string }) {
   let adapter = make();
 
   const push = async (id: string) => {
-    assert.equal((await server.push(payloads.get(id)!)).code, 200);
+    assert.equal((await server.push(payloads.get(id))).code, 200);
     acknowledged.add(id);
   };
 
@@ -135,7 +126,7 @@ async function harness({ dataDir }: { dataDir: string }) {
       redeliver: push,
       acks: () => [...acknowledged],
       clickButton: async (messageId: string, buttonId: string) => {
-        const card = JSON.parse(server.messages.get(messageId)!.content);
+        const card = JSON.parse((server.messages.get(messageId) ?? assert.fail("Expected server.messages.get")).content);
         const value = card.body.elements.find((el: { tag: string }) => el.tag === "column_set")
           .columns.flatMap((col: { elements: unknown[] }) => col.elements)
           .find((e: { behaviors: Array<{ value: { b: string } }> }) => e.behaviors[0].value.b === buttonId)

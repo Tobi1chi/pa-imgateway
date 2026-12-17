@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, } from 'node:crypto';
 export const enc=(b,k)=>{const c=createCipheriv('aes-128-ecb',k,null);return Buffer.concat([c.update(b),c.final()]);};
 export const dec=(b,k)=>{const c=createDecipheriv('aes-128-ecb',k,null);return Buffer.concat([c.update(b),c.final()]);};
 export const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -9,7 +9,7 @@ export class Backend{
   async start(){this.srv=http.createServer((q,s)=>this.h(q,s).catch(e=>{try{s.writeHead(500);s.end(String(e))}catch{}}));await new Promise(r=>this.srv.listen(0,'127.0.0.1',r));this.url='http://127.0.0.1:'+this.srv.address().port;return this;}
   async stop(){this.srv.closeAllConnections();await new Promise(r=>this.srv.close(r));}
   // a batch: {msgs, buf}
-  push(buf,...msgs){this.batches.push({buf,msgs});this.waiters.splice(0).forEach(f=>f());}
+  push(buf,...msgs){this.batches.push({buf,msgs});this.waiters.splice(0).forEach(f=>{ f(); });}
   of(p){return this.reqs.filter(r=>r.path.includes(p));}
   async h(q,s){
     const chunks=[];for await(const c of q)chunks.push(c);const raw=Buffer.concat(chunks);
@@ -25,8 +25,7 @@ export class Backend{
     if(p==='/ilink/bot/get_qrcode_status'){const x=this.status.length>1?this.status.shift():this.status[0];const v=typeof x==='function'?x(r):x;if(v===undefined||v==='DROP'){return q.socket.destroy();}return json(v);}
     if(p==='/ilink/bot/getupdates'){
       if(this.pollErr.length){const e=this.pollErr.shift();if(e==='DROP')return q.socket.destroy();if(e.http)return json({},e.http);return json(e);}
-      const i=this.batches.findIndex(b=>b.from===undefined&&!b.done);
-      let cur=body.get_updates_buf??'';
+      const cur=body.get_updates_buf??'';
       // cursor semantic: return first batch after the one whose buf === cur
       const pick=()=>{const k=this.batches.findIndex(b=>b.buf===cur);return this.batches[k+1];};
       let b=pick();
@@ -39,8 +38,8 @@ export class Backend{
       const x=this.sendQ.length?this.sendQ.shift():undefined;
       if(x==='DROP')return q.socket.destroy();
       if(x==='HANG')return;
-      if(x&&x.delay)await sleep(x.delay);
-      if(x&&x.http)return (s.writeHead(x.http,x.headers||{}),s.end(x.text??'{}'));
+      if(x?.delay)await sleep(x.delay);
+      if(x?.http){s.writeHead(x.http,x.headers||{});return s.end(x.text??'{}');}
       if(x&&x.body!==undefined){if(x.record)this.sent.push(body.msg);return json(x.body);}
       this.mid+=1n;this.sent.push(body.msg);
       return json(`{"message_id":${this.mid}}`);

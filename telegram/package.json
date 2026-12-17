@@ -16,7 +16,8 @@
   },
   "dependencies": {
     "grammy": "^1.48.0",
-    "marked": "^18.3.0"
+    "marked": "^18.3.0",
+    "node-fetch": "3.3.2"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.1.0",

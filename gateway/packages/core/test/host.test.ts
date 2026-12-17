@@ -29,7 +29,8 @@ async function setup(t: TestContext, config: Partial<ChannelHostOptions> = {}, i
   const bind = async (p: FakePlatform, options = {}) => {
     await p.injectText("第一次来", options);
     await host.drain();
-    const pair = host.pairing.list().find(pair => pair.channel === p.id)!;
+    const pair = host.pairing.list().find(pair => pair.channel === p.id);
+    assert.ok(pair != null);
     assert(pair);
     assert(host.pairing.confirm(pair.code).ok);
     await host.drain();
@@ -145,11 +146,11 @@ test("缺失或无法复制的附件降级成说明，可复制的附件和去�
       { kind: "file" as const, path: dataDir, mime: "application/pdf" },
       { kind: "file" as const, path: original, mime: "text/plain" },
     ] };
-  await sink!.message(m);
-  await sink!.message({ ...m, attachments: [] });
+  await (sink ?? assert.fail("Expected sink")).message(m);
+  await (sink ?? assert.fail("Expected sink")).message({ ...m, attachments: [] });
   await host.drain();
   assert.equal(messages.at(-1)?.id, m.id);
-  assert.match(messages.at(-1)!.text, /2 个附件我没收到/);
+  assert.match((messages.at(-1) ?? assert.fail("Expected messages.at")).text, /2 个附件我没收到/);
   assert.equal(messages.at(-1)?.attachments.length, 1);
   assert.equal((await readdir(join(dataDir, "attachments"))).length, 1);
   assert.equal(messages.filter(message => message.id === m.id).length, 1);
@@ -254,7 +255,8 @@ test("topic 首条引用、thread 退化、拆分回执和图片降级", async t
   assert.equal(parts.length, 2);
   await host.deliver({ key: "later", topic: "mail:4", text: "后续", urgent: false,
     attachments: [{ kind: "image", name: "图.png", mime: "image/png", path: "/fake.png" }] });
-  const item = platform.sent().find(item => item.message.key.startsWith("later:attachments:"))!;
+  const item = platform.sent().find(item => item.message.key.startsWith("later:attachments:"));
+  assert.ok(item != null);
   assert.equal(item.message.replyTo, parts[0].messageId);
   assert.equal(item.message.inThread, undefined);
   assert.match(item.message.text, /图.png/);
@@ -283,8 +285,9 @@ test("按钮 token 在回执前可用，非 ASCII id 还原，随后点击忽略
   const delivered = host.deliver({ key: "buttons", text: "办吗？", urgent: false,
     buttons: [{ id: original, label: "好的，发吧" }, { id: "no", label: "等等" }] });
   await sent.promise;
-  const item = platform.sent().find(item => item.message.key === "buttons")!;
-  const [first, second] = item.message.buttons!;
+  const item = platform.sent().find(item => item.message.key === "buttons");
+  assert.ok(item != null);
+  const [first, second] = (item.message.buttons ?? assert.fail("Expected item.message.buttons"));
   assert.match(first.id, /^[A-Za-z0-9_-]{8}\.\d+$/);
   await platform.clickButton(item.messageId, first.id, { senderId: "stranger" });
   await platform.clickButton(item.messageId, first.id);
@@ -296,7 +299,7 @@ test("按钮 token 在回执前可用，非 ASCII id 还原，随后点击忽略
   wait.resolve();
   await delivered;
   await host.drain();
-  assert.match(platform.edits().at(-1)!.message.text, /已选：好的/);
+  assert.match((platform.edits().at(-1) ?? assert.fail("Expected platform.edits")).message.text, /已选：好的/);
 });
 
 test("审批只接受绑定主人和明确短语，未引用单审批时可答", async t => {
@@ -306,9 +309,10 @@ test("审批只接受绑定主人和明确短语，未引用单审批时可答",
   await bind(platform);
   const approve = host.requestApproval({ id: "quoted", toolName: "publish", detail: "发布测试" });
   await host.drain();
-  const card = platform.sent().at(-1)!;
+  const card = platform.sent().at(-1);
+  assert.ok(card != null);
   assert.equal(card.message.presentation?.kind, "approval");
-  await platform.clickButton(card.messageId, card.message.buttons![0].id, { senderId: "other" });
+  await platform.clickButton(card.messageId, (card.message.buttons ?? assert.fail("Expected card.message.buttons"))[0].id, { senderId: "other" });
   await platform.injectText("可以，我想先看看参数", { replyTo: card.messageId });
   await platform.injectText("OK", { replyTo: card.messageId });
   assert.equal(await approve, "allowed-once");
@@ -348,14 +352,15 @@ test("重启作废审批，晚到点击只提示一次，已结束卡片不补�
   await first.bind(platform);
   const approval = first.host.requestApproval({ id: "restart", toolName: "publish" });
   await first.host.drain();
-  const card = platform.sent().at(-1)!;
+  const card = platform.sent().at(-1);
+  assert.ok(card != null);
   await first.host.stop();
   assert.equal(await approval, "cancelled");
   const second = await setup(t, { dataDir: first.dataDir });
   second.host.register(adapter);
   await second.host.drain();
   assert(platform.edits().some(x => x.message.text.includes("PA 重启过")));
-  for (let i = 0; i < 2; i++) await platform.clickButton(card.messageId, card.message.buttons![0].id);
+  for (let i = 0; i < 2; i++) await platform.clickButton(card.messageId, (card.message.buttons ?? assert.fail("Expected card.message.buttons"))[0].id);
   await second.host.drain();
   assert.equal(platform.sent().filter(m => m.message.text.includes("已经过期")).length, 1);
 });
@@ -475,10 +480,12 @@ test("原始数字按钮走 main.followup，按钮引起的回复能回原会话
   const { platform } = channel("weixin", { buttons: false });
   await bind(platform);
   await host.deliver({ key: "number", text: "点一下", urgent: false, buttons: [{ id: "yes", label: "好的，发吧" }] });
-  const item = platform.sent().at(-1)!;
+  const item = platform.sent().at(-1);
+  assert.ok(item != null);
   await platform.replyNumber(item.messageId, 1);
   await host.drain();
-  const reply = messages.at(-1)!;
+  const reply = messages.at(-1);
+  assert.ok(reply != null);
   assert.equal(reply.text, "[点了按钮] 好的，发吧");
   assert.match(reply.id, /^action:/);
   await host.sendReply({ key: "button-turn", inReplyTo: reply.id, text: "按钮往返完成" });
@@ -515,13 +522,14 @@ for (const scenario of ["私聊", "群聊", "重复点击", "重启后重投"] a
     assert(platform.sent().some(item => item.message.text === "收到：请发按钮"));
     await activeHost.deliver({ key: "echo-buttons", text: "选一个", urgent: false, inReplyTo: sourceId,
       buttons: [{ id: "yes", label: "好" }, { id: "no", label: "算了" }] });
-    const item = platform.sent().find(sent => sent.message.key === "echo-buttons")!;
-    await platform.clickButton(item.messageId, item.message.buttons![0].id);
+    const item = platform.sent().find(sent => sent.message.key === "echo-buttons");
+    assert.ok(item != null);
+    await platform.clickButton(item.messageId, (item.message.buttons ?? assert.fail("Expected item.message.buttons"))[0].id);
     await activeHost.drain();
     assert.match(actionIds[0], /^action:feishu:action:/);
     if (scenario === "重复点击") {
-      await platform.clickButton(item.messageId, item.message.buttons![0].id);
-      await platform.clickButton(item.messageId, item.message.buttons![1].id);
+      await platform.clickButton(item.messageId, (item.message.buttons ?? assert.fail("Expected item.message.buttons"))[0].id);
+      await platform.clickButton(item.messageId, (item.message.buttons ?? assert.fail("Expected item.message.buttons"))[1].id);
       await activeHost.drain();
     }
     if (scenario === "重启后重投") {
@@ -606,9 +614,10 @@ test("挂起的发送只占用一个会话，别的通道和审批独立完成�
   await w.platform.injectText("审批回到微信");
   const approval = host.requestApproval({ id: "while-stuck", toolName: "mail" });
   for (let i = 0; i < 50 && !w.platform.sent().some(m => m.message.key === "approval:while-stuck"); i++) await delay(2);
-  const card = w.platform.sent().find(m => m.message.key === "approval:while-stuck")!;
+  const card = w.platform.sent().find(m => m.message.key === "approval:while-stuck");
+  assert.ok(card != null);
   assert(card);
-  await w.platform.clickButton(card.messageId, card.message.buttons![0].id);
+  await w.platform.clickButton(card.messageId, (card.message.buttons ?? assert.fail("Expected card.message.buttons"))[0].id);
   assert.equal(await approval, "allowed-once");
   assert(w.platform.edits().some(m => m.messageId === card.messageId));
   assert(!f.platform.sent().some(m => m.message.key === "stuck"));
@@ -805,16 +814,17 @@ test("审批点击在 ack 前改卡片，跨天时间和标题、摘要保留", 
   await bind(platform);
   const outcome = host.requestApproval({ toolName: "mail", title: "给老王发邮件", reason: "他在等确认", detail: "**收件人**：老王" });
   await host.drain();
-  const card = platform.sent().at(-1)!;
+  const card = platform.sent().at(-1);
+  assert.ok(card != null);
   assert.equal(card.message.text.split("\n\n")[0], card.message.presentation?.title);
   advance(62_000);
-  await platform.clickButton(card.messageId, card.message.buttons![0].id);
+  await platform.clickButton(card.messageId, (card.message.buttons ?? assert.fail("Expected card.message.buttons"))[0].id);
   assert.equal(await outcome, "allowed-once");
   const edit = platform.edits().at(-1)?.message;
-  assert.match(edit!.text, /\n\n✅ 已同意 · 2026-11-30 00:00/);
-  assert.match(edit!.text, /他在等确认\n\n\*\*收件人\*\*：老王/);
-  assert.equal(edit!.text.split("\n\n")[0], edit?.presentation?.title);
-  assert.equal(edit!.text.split("给老王发邮件").length - 1, 1);
+  assert.match((edit ?? assert.fail("Expected edit")).text, /\n\n✅ 已同意 · 2026-11-30 00:00/);
+  assert.match((edit ?? assert.fail("Expected edit")).text, /他在等确认\n\n\*\*收件人\*\*：老王/);
+  assert.equal((edit ?? assert.fail("Expected edit")).text.split("\n\n")[0], edit?.presentation?.title);
+  assert.equal((edit ?? assert.fail("Expected edit")).text.split("给老王发邮件").length - 1, 1);
   assert.equal(edit?.presentation?.title, "已同意：给老王发邮件");
   assert.equal(edit?.presentation?.tone, "success");
 });
@@ -826,11 +836,12 @@ test("审批 edit 最多等两秒，自己的点击失败后无重复通知", as
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const outcome = host.requestApproval({ toolName: "mail" });
   await host.drain();
-  const card = platform.sent().at(-1)!;
+  const card = platform.sent().at(-1);
+  assert.ok(card != null);
   const entered = Promise.withResolvers<void>();
   adapter.edit = () => { entered.resolve(); return new Promise<SendResult>(() => {}); };
   let acknowledged = false;
-  const clicked = platform.clickButton(card.messageId, card.message.buttons![1].id).then(() => { acknowledged = true; });
+  const clicked = platform.clickButton(card.messageId, (card.message.buttons ?? assert.fail("Expected card.message.buttons"))[1].id).then(() => { acknowledged = true; });
   await entered.promise;
   t.mock.timers.tick(1999);
   await Promise.resolve();
@@ -857,7 +868,8 @@ test("审批无法 edit 时为取消、网页应答和超时发短通知", async
     controller.abort(reason);
     assert.equal(await result, "cancelled");
     await host.drain();
-    const notice = platform.sent().find(m => m.message.key.startsWith(`approval:${id}:result:`))!;
+    const notice = platform.sent().find(m => m.message.key.startsWith(`approval:${id}:result:`));
+    assert.ok(notice != null);
     assert.match(notice.message.text, pattern);
     assert(!notice.message.text.includes("这段参数"));
   }
@@ -878,12 +890,13 @@ test("按钮转回 agentmsg 保留原 id 与 key，收起文本附本地时间",
   const { platform } = channel();
   await bind(platform);
   await host.deliver({ key: "m-90", text: "现在发吗？", urgent: false, buttons: [{ id: "m-90:1", label: "发吧" }] });
-  const sent = platform.sent().at(-1)!;
-  await platform.clickButton(sent.messageId, sent.message.buttons![0].id);
+  const sent = platform.sent().at(-1);
+  assert.ok(sent != null);
+  await platform.clickButton(sent.messageId, (sent.message.buttons ?? assert.fail("Expected sent.message.buttons"))[0].id);
   await host.drain();
   assert.equal(actions[0]?.buttonId, "m-90:1");
   assert.equal(actions[0]?.key, "m-90");
-  assert.match(platform.edits().at(-1)!.message.text, /已选：发吧 · 14:02$/);
+  assert.match((platform.edits().at(-1) ?? assert.fail("Expected platform.edits")).message.text, /已选：发吧 · 14:02$/);
 });
 
 test("定时清理按正文、入站 id、送达出站的不同期限保留，排队消息和配对数据保留", async t => {
@@ -899,7 +912,7 @@ test("定时清理按正文、入站 id、送达出站的不同期限保留，�
   const delivered = { key: "retention-sent", text: "已送达", topic: "retention", urgent: false, buttons: [{ id: "ok", label: "可以" }] };
   await host.deliver(delivered);
   await host.drain();
-  const filepath = messages.find(m => m.id === image)!.attachments[0].path;
+  const filepath = (messages.find(m => m.id === image) ?? assert.fail("Expected messages.find")).attachments[0].path;
   const read = new Store(dataDir);
   t.after(() => read.close());
   assert(existsSync(filepath));
@@ -994,8 +1007,9 @@ test("原平台按钮证明消息已送达时，排队中的跨通道尝试会�
   service = agentmsg({ async userAction() { recorded.resolve(); return { accepted: true, duplicate: false }; } });
   const job = host.deliver({ key: "click-proof", text: "请确认", urgent: false, preferChannel: "feishu", buttons: [{ id: "yes", label: "收到" }] });
   await lostReceipt.promise;
-  const item = f.platform.sent().find(m => m.message.key === "click-proof")!;
-  await f.platform.clickButton(item.messageId, item.message.buttons![0].id);
+  const item = f.platform.sent().find(m => m.message.key === "click-proof");
+  assert.ok(item != null);
+  await f.platform.clickButton(item.messageId, (item.message.buttons ?? assert.fail("Expected item.message.buttons"))[0].id);
   await recorded.promise;
   waiting.resolve();
   await blocker;
@@ -1018,13 +1032,13 @@ test("出站附件不存在或不是可读文件时仍发送说明，保留可�
   const dir = { ...good, path: dataDir, name: "是目录的附件" };
   const d = { key: "lost-files", text: "原本的文字", urgent: false, attachments: [missing, good, dir] };
   assert.equal((await host.deliver(d)).delivered, true);
-  const sent = platform.sent().at(-1)!.message;
+  const sent = (platform.sent().at(-1) ?? assert.fail("Expected platform.sent")).message;
   assert.match(sent.text, /^原本的文字\n\n我没能读取这些附件：已经消失.txt、是目录的附件。$/);
   assert.deepEqual(sent.attachments, [good]);
   assert.notEqual(sent.key, d.key);
 
   assert.equal((await host.deliver({ ...d, key: "only-lost", text: "", attachments: [missing] })).delivered, true);
-  const notice = platform.sent().at(-1)!.message;
+  const notice = (platform.sent().at(-1) ?? assert.fail("Expected platform.sent")).message;
   assert.match(notice.text, /^我没能读取这些附件：已经消失.txt。$/);
   assert.equal(notice.attachments, undefined);
 });
@@ -1052,7 +1066,7 @@ test("附件 unsupported 先换支持附件的通道，然后在原通道尝试�
   const next = { ...d, key: "partial-attachment" };
   assert.equal((await host.deliver(next)).channel, "feishu");
   assert.equal(attempts.at(-2)?.key, next.key);
-  const result = f.platform.sent().at(-1)!.message;
+  const result = (f.platform.sent().at(-1) ?? assert.fail("Expected f.platform.sent")).message;
   assert.notEqual(result.key, next.key);
   assert.deepEqual(result.attachments, [first]);
   assert.match(result.text, /超限.txt（本机路径：/);
@@ -1069,13 +1083,14 @@ test("唯一路由不支持文件时发送正文和本机路径，按钮、topic
   const d = { key: "keep-logical-key", text: "你要的文件", topic: "with-file", urgent: false,
     attachments: [file], buttons: [{ id: "yes", label: "好的" }] };
   assert.deepEqual(await host.deliver(d), { delivered: true, channel: "feishu" });
-  const notification = platform.sent().at(-1)!;
+  const notification = platform.sent().at(-1);
+  assert.ok(notification != null);
   assert.notEqual(notification.message.key, d.key);
   assert(notification.message.text.includes(file.path));
   assert.match(notification.message.text, /^你要的文件/);
   assert.equal(notification.message.attachments, undefined);
   await platform.injectText("看到了", { replyTo: notification.messageId });
-  await platform.clickButton(notification.messageId, notification.message.buttons![0].id);
+  await platform.clickButton(notification.messageId, (notification.message.buttons ?? assert.fail("Expected notification.message.buttons"))[0].id);
   await host.drain();
   assert.deepEqual(messages.slice(-2).map(m => [m.replyToKey, m.topic]), [[d.key, d.topic], [d.key, d.topic]]);
   assert.equal((await host.deliver(d)).delivered, true);
@@ -1107,10 +1122,10 @@ test("非紧急附件等待断线路由恢复，10 分钟到期和紧急消息�
   assert(!f.platform.sent().some(item => item.message.text.includes(expiry.text)));
   advance(1);
   await host.drain();
-  assert.match(f.platform.sent().at(-1)!.message.text, /^等到超时/);
+  assert.match((f.platform.sent().at(-1) ?? assert.fail("Expected f.platform.sent")).message.text, /^等到超时/);
   const urgent = { ...d, key: "immediate-text", text: "马上送到", urgent: true };
   assert.equal((await host.deliver(urgent)).channel, "feishu");
-  assert.match(f.platform.sent().at(-1)!.message.text, /^马上送到/);
+  assert.match((f.platform.sent().at(-1) ?? assert.fail("Expected f.platform.sent")).message.text, /^马上送到/);
 });
 
 test("降级计划和已拒绝的附件组合跨重启稳定，保留原去重 key", async t => {
@@ -1212,8 +1227,8 @@ test("纯文字确定不支持时试遍通道，五轮后停止，手动 retry �
   t.after(() => store.close());
   const row = store.queue().find(item => item.key === d.key);
   assert.equal(row?.state, "failed");
-  assert.match(row!.detail!, /unsupported.*5 轮/);
-  assert.match(host.status().find(state => state.id === "weixin")!.lastFailure!, /5 轮/);
+  assert.match((row.detail ?? assert.fail("Expected row")), /unsupported.*5 轮/);
+  assert.match(((host.status().find(state => state.id === "weixin") ?? assert.fail("Expected host.status")).lastFailure ?? assert.fail("Expected host.status")), /5 轮/);
   advance(86400);
   await host.drain();
   assert.equal(calls.length, 10);
@@ -1248,8 +1263,9 @@ test("挂起的 agentmsg 只阻塞一个会话的一类消息，drain 有限等�
   await w.platform.injectText("另一通道第一条");
   await w.platform.injectText("另一通道第二条");
   await host.deliver({ key: "works-during-block", text: "另一类消息", urgent: false, preferChannel: "feishu", buttons: [{ id: "点击仍行", label: "好" }] });
-  const card = f.platform.sent().at(-1)!;
-  await f.platform.clickButton(card.messageId, card.message.buttons![0].id);
+  const card = f.platform.sent().at(-1);
+  assert.ok(card != null);
+  await f.platform.clickButton(card.messageId, (card.message.buttons ?? assert.fail("Expected card.message.buttons"))[0].id);
   await host.drain({ timeoutMs: 30 });
   assert(handed.includes("点击仍行") && handed.includes("同通道另一会话"));
   assert.deepEqual(handed.filter(text => text.startsWith("另一通道")), ["另一通道第一条", "另一通道第二条"]);
@@ -1309,7 +1325,7 @@ test("配置的附件等待期限跨重启保持原到期时间", async t => {
   assert(!text.platform.sent().some(item => item.message.text.startsWith(d.text)));
   after.advance(1);
   await after.host.drain();
-  assert.match(text.platform.sent().at(-1)!.message.text, /^期限到了再通知/);
+  assert.match((text.platform.sent().at(-1) ?? assert.fail("Expected text.platform.sent")).message.text, /^期限到了再通知/);
 });
 
 for (const reason of ["unknown", "rate-limited"] as const) {
@@ -1488,7 +1504,7 @@ test("审批标题优先显式标题和人话首行，超长保留完整理由�
     const cancel = new AbortController();
     const outcome = host.requestApproval({ ...request, signal: cancel.signal });
     await host.drain();
-    const card = platform.sent().at(-1)!.message;
+    const card = (platform.sent().at(-1) ?? assert.fail("Expected platform.sent")).message;
     assert.equal(card.presentation?.title, title);
     const paragraphs = [title, body, `工具：${request.toolName}`, "30 分钟内没回的话，我就先不做。"].filter(Boolean);
     assert.equal(card.text, paragraphs.join("\n\n"));
@@ -1504,12 +1520,13 @@ test("compact 隐去工具名，文字应答的结果卡沿用标题，超时短
   const title = "发送月底账单";
   const approved = host.requestApproval({ toolName: "live_mail", reason: title });
   await host.drain();
-  const card = platform.sent().at(-1)!;
+  const card = platform.sent().at(-1);
+  assert.ok(card != null);
   assert.equal(card.message.text, title + "\n\n30 分钟内没回的话，我就先不做。");
   await platform.injectText("同意", { replyTo: card.messageId });
   assert.equal(await approved, "allowed-once");
   await host.drain();
-  const edited = platform.edits().at(-1)!.message;
+  const edited = (platform.edits().at(-1) ?? assert.fail("Expected platform.edits")).message;
   assert.equal(edited.presentation?.title, `已同意：${title}`);
   assert.equal(edited.text.split("\n\n")[0], edited.presentation?.title);
   assert.equal(edited.text.split(title).length, 2);
@@ -1519,7 +1536,7 @@ test("compact 隐去工具名，文字应答的结果卡沿用标题，超时短
   advance(20);
   await host.drain();
   assert.equal(await timeout, "rejected");
-  const notice = platform.sent().at(-1)!.message.text;
+  const notice = (platform.sent().at(-1) ?? assert.fail("Expected platform.sent")).message.text;
   assert.match(notice, /没回，我就先不做了/);
   assert.equal(notice.split(title).length, 2);
 });

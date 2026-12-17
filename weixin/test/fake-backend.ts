@@ -1,3 +1,4 @@
+import { fail as invariantFailure } from "node:assert/strict";
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,18 +14,22 @@ interface Call {
   method: string | undefined;
   headers: IncomingHttpHeaders;
   // 同时接收 JSON 和 CDN 密文，JSON 由各测试按协议断言。
-  body: any;
+  body: {
+    [key: string]: unknown; aeskey: string; local_token_list: string[]; bot_spam_business_data: string; base_info: { bot_agent: string; channel_version: string }
+    msg: { client_id: string; context_token: string; to_user_id: string; message_state: number; item_list: { type: number; text_item: { text: string } }[] }
+  };
   bytes: Buffer;
 }
 
-type Handler = (call: Call, response: ServerResponse) => object | string | void | Promise<object | string | void>;
+type Handler = ((call: Call, response: ServerResponse) => void)
+  | ((call: Call, response: ServerResponse) => object | string | Promise<object | string | undefined>);
 
 export async function fakeBackend(t: TestContext) {
   const routes = new Map<string, Handler>();
   const calls: Call[] = [];
   const server = createServer(async (req, res) => {
     try {
-      const url = new URL(req.url!, "http://127.0.0.1");
+      const url = new URL((req.url ?? invariantFailure("Expected req.url")), "http://127.0.0.1");
       const endpoint = url.pathname.replace(/^\/ilink\/bot\//, "").replace(/^\//, "");
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk);
@@ -60,6 +65,12 @@ export async function fakeBackend(t: TestContext) {
   return {
     base, calls, config, close,
     on(endpoint: string, handler: Handler) { routes.set(endpoint, handler); },
+    deliverOnce(...msgs: object[]) {
+      routes.set("getupdates", () => {
+        routes.set("getupdates", () => ({ ret: 0 }));
+        return { msgs };
+      });
+    },
     seen(endpoint: string) { return calls.filter((call) => call.endpoint === endpoint); },
     login(dataDir: string, botId = "test-bot", token = "fixture-account-credential") {
       saveAccount(dataDir, { version: 1, ilinkBotId: botId, botToken: token, baseUrl: base,

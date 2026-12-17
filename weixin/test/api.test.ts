@@ -14,10 +14,10 @@ test("errmsg 保留原文，去控制字符、遮蔽请求字段与长串，再�
   const longToken = "abcdefghijklmnopqrstuvwx+=";
   backend.login(dataDir, "demo-bot", token);
   backend.on("sendtyping", () => ({ ret: 7, errmsg: `诊\x00断\u200b信息 ${token} ${context} ${ticket} ${user} test-owner ${longToken} ${"😺".repeat(120)}` }));
-  const response = await botRequest(loadAccount(dataDir)!, readConfig(dataDir, backend.config), "sendtyping",
+  const response = await botRequest((loadAccount(dataDir) ?? assert.fail("Expected loadAccount")), readConfig(dataDir, backend.config), "sendtyping",
     { ilink_user_id: user, context_token: context, typing_ticket: ticket }, new AbortController().signal);
   assert.ok(response.errmsg?.startsWith("诊断信息 *** *** *** *** *** *** "));
-  assert.equal([...response.errmsg!].length, 120);
+  assert.equal([...(response.errmsg ?? assert.fail("Expected response.errmsg"))].length, 120);
   assert.throws(() => checkBot(response), (error) => error instanceof BotError && error.errmsg === response.errmsg);
 });
 
@@ -34,7 +34,8 @@ test("频控只按 ret=-2 和脱敏前的限定关键词识别", async (t) => {
     [{ ret: 7, errmsg: "too frequent" }, false],
     [{ errcode: -2, errmsg: "rate limit" }, false],
   ] as const;
-  const account = loadAccount(dataDir)!;
+  const account = loadAccount(dataDir);
+  assert.ok(account != null);
   const config = readConfig(dataDir, backend.config);
   for (const [payload, limited] of cases) {
     backend.on("sendmessage", () => payload);

@@ -1,3 +1,4 @@
+
 import { randomInt, randomUUID } from "node:crypto";
 import { copyFile, mkdir, open } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -309,8 +310,9 @@ export class Inbound {
     let service = this.options.agentmsg?.();
     let destination = row.dispatch ?? (service ? "agentmsg" : "main");
     const { main } = this.options;
-    if (destination === "main" && row.dispatch === "main" && service && main.hasMessage) {
-      if (await untilAbort(() => main.hasMessage!(m.id), this.signal)) return;
+    const hasMessage = main.hasMessage?.bind(main);
+    if (destination === "main" && row.dispatch === "main" && service && hasMessage) {
+      if (await untilAbort(() => hasMessage(m.id), this.signal)) return;
       if (this.signal.aborted) return;
       service = this.options.agentmsg?.();
       if (service) destination = "agentmsg";

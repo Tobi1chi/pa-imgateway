@@ -1,7 +1,7 @@
-import { access, rm } from "node:fs/promises";
-import { resolve } from "node:path";
-import { test, type TestContext } from "node:test";
-import { pathToFileURL } from "node:url";
+import { fail as invariantFailure } from "node:assert/strict";
+import { rm } from "node:fs/promises";
+import type { TestContext } from "node:test";
+import { suite } from "../../test/conformance.ts";
 import { createAppAdapter, createPairCode, Store, type AppAdapter, type ChannelAdapter, type OutboundMessage } from "../src/core/index.ts";
 import { eventually, fakeWebServer, FakePhone, type Frame } from "./fake.ts";
 
@@ -16,7 +16,7 @@ interface Injection { senderId?: string }
 async function createHarness({ dataDir }: { t: TestContext; dataDir: string }) {
   const server = await fakeWebServer();
   const phones = new Map<string, FakePhone>();
-  const injections = new Map<string, { phone: FakePhone; frame: Frame }>();
+  const injections = new Map<string, { phone: FakePhone; frame: Frame & { clientId: string } }>();
   const adapters: AppAdapter[] = [];
   let running = false;
 
@@ -62,7 +62,7 @@ async function createHarness({ dataDir }: { t: TestContext; dataDir: string }) {
   async function inject(text: string, options: Injection = {}, attachments: object[] = []) {
     const phone = await phoneFor(options.senderId ?? "dm");
     const clientId = crypto.randomUUID();
-    const frame: Frame = { t: "message", clientId, text, attachments };
+    const frame = { t: "message", clientId, text, attachments };
     phone.submit(frame);
     const id = `app:local:${phone.id}:${clientId}`;
     injections.set(id, { phone, frame });
@@ -72,7 +72,7 @@ async function createHarness({ dataDir }: { t: TestContext; dataDir: string }) {
   async function injectUpload(bytes: Buffer, mime: string, kind: "image" | "file", name: string, options?: Injection) {
     const phone = await phoneFor(options?.senderId ?? "dm");
     const { body } = await phone.upload(bytes, mime, name);
-    return inject("", options, [{ id: body.id!, kind, mime, name }]);
+    return inject("", options, [{ id: (body.id ?? invariantFailure("Expected body.id")), kind, mime, name }]);
   }
 
   const offline = async () => {
@@ -105,7 +105,7 @@ async function createHarness({ dataDir }: { t: TestContext; dataDir: string }) {
       sent() {
         return [...phones.values()].flatMap(phone => {
           const seen = new Set<string>();
-          return phone.frames.filter(frame => frame.t === "deliver" && !seen.has(frame.key) && seen.add(frame.key)).map(frame => ({
+          return phone.frames.filter(frame => frame.t === "deliver" && frame.key && !seen.has(frame.key) && seen.add(frame.key)).map(frame => ({
             messageId: frame.key as string,
             message: {
               key: String(frame.key).replace(/#\d+$/, ""), conversation: phone.id, text: frame.text as string,
@@ -118,7 +118,7 @@ async function createHarness({ dataDir }: { t: TestContext; dataDir: string }) {
         const phone = phones.get("dm");
         if (kind === "auth") {
           // A device unpaired on the host: the phone is still known to the harness, the token is gone.
-          await adapters.at(-1)!.revoke("dm");
+          await (adapters.at(-1) ?? invariantFailure("Expected adapters.at")).revoke("dm");
           await eventually(() => phone?.closeCode === 4401);
           if (phone) phone.stayOnline = false;
           return;
@@ -140,20 +140,9 @@ async function createHarness({ dataDir }: { t: TestContext; dataDir: string }) {
   };
 }
 
-const override = process.env.PA_CONFORMANCE_SUITE;
-const suite = override ? pathToFileURL(resolve(override))
-  : new URL("../../gateway/packages/conformance/src/index.ts", import.meta.url);
-const available = await access(suite).then(() => true, (error: NodeJS.ErrnoException) => {
-  if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
-  throw error;
-});
-if (available) {
-  const { defineConformance } = await import(suite.href) as {
-    defineConformance(name: string, create: typeof createHarness, options?: { failures?: string[] }): void;
-  };
-    // Per protocol.md an unacknowledged send is withdrawn and reported as "network", never "unknown",
-  // so the suite's "timeout → unknown" case does not apply; the other platform errors cannot occur.
-  defineConformance("手机 App 通道一致性", createHarness, { failures: ["network", "auth"] });
-} else {
-  test("手机 App 通道一致性", { skip: "找不到网关一致性套件，可用 PA_CONFORMANCE_SUITE 指定源码入口。" }, () => {});
-}
+const { defineConformance } = await import(suite.href) as {
+  defineConformance(name: string, create: typeof createHarness, options?: { failures?: string[] }): void;
+};
+// Per protocol.md an unacknowledged send is withdrawn and reported as "network", never "unknown",
+// so the suite's "timeout → unknown" case does not apply; the other platform errors cannot occur.
+defineConformance("手机 App 通道一致性", createHarness, { failures: ["network", "auth"] });

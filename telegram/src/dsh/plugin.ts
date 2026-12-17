@@ -22,7 +22,7 @@ export function apply(ctx: Context, config: Config = {}) {
     ctx.effect(() => channels.unavailable?.("telegram", loaded.detail) ?? (() => {}));
     return;
   }
-  loaded.warnings.forEach(warning => logger.warn(warning));
+  loaded.warnings.forEach(warning => { logger.warn(warning); });
   const adapter = createTelegramAdapter({ config: loaded.config, stateDir, logger });
   ctx.effect(() => {
     const unregister = channels.register(adapter);

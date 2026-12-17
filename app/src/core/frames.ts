@@ -43,7 +43,7 @@ export function parseDevice(value: unknown): DeviceInfo | undefined {
   if (typeof value.name !== "string" || value.name.length > 100) return;
   if (value.platform !== "android" && value.platform !== "ios") return;
   // Strip control characters; device names show up in host listings and gateway bindings.
-  const name = value.name.replace(/[\u0000-\u001f\u007f]/g, "").trim() || (value.platform === "ios" ? "iPhone" : "Android 手机");
+  const name = value.name.replace(/[\p{Cc}&&\p{ASCII}]/gv, "").trim() || (value.platform === "ios" ? "iPhone" : "Android 手机");
   return { id: value.id, name, platform: value.platform };
 }
 
