@@ -9,6 +9,7 @@ import { defineTool } from "@deepseek-ai/dsh-tools";
 import type {} from "@deepseek-ai/dsh-working-directory";
 import type { Attachment, ChannelHost } from "@pa-imgateway/core";
 import type { Source } from "./main.ts";
+import { mainAuthority } from "./voice-call.ts";
 
 const { lookup } = createRequire(import.meta.url)("mime-types") as { lookup(path: string): string | false };
 const imageMimes = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
@@ -33,9 +34,11 @@ async function imOperation<T>(run: () => T | Promise<T>): Promise<T> {
 export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
   const logger = ctx.logger;
   let disposed = false;
-  let turn: { number: number; replyTo?: string; web?: boolean; calls: Map<string, string>; lastSuccessfulTool?: string;
+  type Turn = { number: number; replyTo?: string; web?: boolean; calls: Map<string, string>; lastSuccessfulTool?: string;
     hasUser?: boolean; voice?: boolean; reminder?: boolean; sent?: boolean; sentTexts?: Set<string>; hasText?: boolean;
-    route?: string; stopTyping?: () => void } | undefined;
+    route?: string; stopTyping?: () => void };
+  let turn: Turn | undefined;
+  const branchTurns = new WeakMap<object, Turn>();
   function typing(source: Source) {
     if (!turn || !source.paMessage || source.paMessage.channel === "voice") return;
     const { id: messageId, channel: via, conversation } = source.paMessage;
@@ -54,7 +57,11 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
     return next();
   }, { prepend: true });
   ctx.on("session/event", (session, event) => {
-    if (session.id !== id) return;
+    if (session.id !== id) {
+      if (event.type === "turn/start") branchTurns.set(session, { number: event.data.turn, calls: new Map() });
+      if (event.type === "turn/end") branchTurns.delete(session);
+      return;
+    }
     if (event.type === "turn/start") {
       turn?.stopTyping?.();
       turn = { number: event.data.turn, calls: new Map() };
@@ -145,15 +152,17 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
     },
     output: { schema: { type: "string" }, render: (_args, text) => [{ type: "text", text }] },
     async execute(args, { agent, callId, signal }) {
-      if (!agent || !turn) throw new Error("失败：主会话当前没有活动轮次");
-      const { number, replyTo, web } = turn;
+      if (!agent || !mainAuthority(ctx,agent,id)) throw new Error("失败：未授权的会话");
+      const session = agent.session.id;
+      const current = session === id ? turn : branchTurns.get(agent.session);
+      if (!current) throw new Error("失败：当前会话没有活动轮次");
+      const { number, replyTo, web } = current;
       const text = args.text.trim();
       if (!text) throw new Error("失败：正文不能为空");
       const to = args.to?.trim();
       // The same text to the same place twice in a row is a model slip.
       const sameText = JSON.stringify([to ?? "", text, args.files ?? [], args.voice ?? ""]);
-      if (turn.sentTexts?.has(sameText)) return "刚发过同样的话" + successSuffix;
-      const current = turn;
+      if (current.sentTexts?.has(sameText)) return "刚发过同样的话" + successSuffix;
       const remember = () => {
         current.sentTexts ??= new Set();
         current.sentTexts.add(sameText);
@@ -186,7 +195,7 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
       }
       const service = ctx.get("paAgentmsg");
       const imSend = service?.imSend;
-      const delivery = imSend ? await imOperation(() => imSend.call(service, { session: id, text, options: args.options, topic: args.topic })) : undefined;
+      const delivery = imSend ? await imOperation(() => imSend.call(service, { session, text, options: args.options, topic: args.topic })) : undefined;
       if (delivery && "error" in delivery) throw new Error(delivery.error);
       const brief=service as {morningReceipt?(key:string,confirmed:boolean,items:string[]):void}|undefined;
       if ("web" in route) {
@@ -195,12 +204,12 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
         return "已显示在网页" + successSuffix;
       }
       const { key, buttons, topic } = delivery ?? {
-        key: `im:${id}:${number}:${callId}`, topic: args.topic,
+        key: `im:${session}:${number}:${callId}`, topic: args.topic,
         buttons: args.options?.map((label, index) => ({ id: String(index + 1), label })),
       };
       if(args.morning)brief?.morningReceipt?.(key,false,args.items??[]);
       const result = await imOperation(() => host.sendReply({ ...route, key, text, buttons, topic, attachments }));
-      channel("pa.trace").publish({sessionId:id,turn:number,callId,action:"im.send",deliveryId:key,status:result.delivered?"confirmed":result.reason});
+      channel("pa.trace").publish({sessionId:session,turn:number,callId,action:"im.send",deliveryId:key,status:result.delivered?"confirmed":result.reason});
       if(args.morning&&result.delivered)brief?.morningReceipt?.(key,true,[]);
       if (result.delivered || result.reason === "queued" || result.reason === "uncertain") remember();
       if (result.delivered) return `已送达（${result.channel}）` + successSuffix;
@@ -208,5 +217,5 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
       if (result.reason === "uncertain") return "发送结果不明，别重发" + successSuffix;
       throw new Error(result.reason === "stopped" ? "失败：通道网关已停止" : "失败：通道不支持这条消息");
     },
-  }), { when: ({ agent }) => agent.session.id === id });
+  }), { when: ({ agent }) => mainAuthority(ctx,agent,id) });
 }
