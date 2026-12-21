@@ -6,7 +6,7 @@ export interface DeviceInfo { id: string; name: string; platform: "android" | "i
 export interface FrameAttachment { id: string; kind: "image" | "voice" | "file"; mime: string; name?: string }
 
 export type ClientFrame =
-  | { t: "hello"; v: number; token: string; device: DeviceInfo; lastSeq: number }
+  | { t: "hello"; v: number; token: string; device: DeviceInfo; lastSeq: number; client?: Json }
   | { t: "message"; clientId: string; text: string; attachments: FrameAttachment[]; replyTo?: string; topic?: string }
   | { t: "action"; clientId: string; key: string; buttonId: string }
   | { t: "ack"; seq: number }
@@ -64,7 +64,7 @@ export function parseClientFrame(raw: string): ClientFrame | FrameError {
       if (value.v !== PROTOCOL_VERSION) return { error: "version", detail: `只支持协议版本 ${PROTOCOL_VERSION}` };
       const device = parseDevice(value.device);
       if (!text(value.token, 512) || !device || !counter(value.lastSeq)) return bad("hello 字段不全");
-      return { t: "hello", v: value.v, token: value.token, device, lastSeq: value.lastSeq };
+      return { t: "hello", v: value.v, token: value.token, device, lastSeq: value.lastSeq, ...(isObject(value.client) && {client: value.client}) };
     }
     case "message": {
       if (typeof value.clientId !== "string" || !CLIENT_ID.test(value.clientId)) return bad("message 缺少 clientId");

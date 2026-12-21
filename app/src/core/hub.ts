@@ -8,6 +8,7 @@ import {
   approvalFrame, approvalOutcome, deliverFrames, parseClientFrame, stateForButton,
   type ClientFrame, type DurableFrame, type HostAttachment,
 } from "./frames.ts";
+import { LinkHistory } from "./link-history.ts";
 import { hashToken } from "./pairing.ts";
 import type { Store } from "./store.ts";
 import type { Attachment, CallOffer, ChannelSink, ChannelState, Device, Logger, OutboundMessage, SendResult, Settings } from "./types.ts";
@@ -18,6 +19,8 @@ export const MAX_TEXT_LENGTH = 16_000;
 interface Connection {
   ws: WebSocket;
   device: Device;
+  linkId: number;
+  recordedAt: number;
   tokenHash: string;
   remote: boolean;
   lastIn: number;
@@ -54,9 +57,11 @@ export class Hub {
   private sink?: ChannelSink;
   private last?: ChannelState;
   private stopped = false;
+  private readonly history: LinkHistory;
 
   constructor(options: HubOptions) {
     this.options = options;
+    this.history = new LinkHistory(options.store, options.now(), () => options.logger?.warn("未能保存手机连接诊断。"));
     const tick = Math.max(20, Math.min(5_000, Math.floor(options.settings.pingAfterMs / 5)));
     this.timer = setInterval(() => this.tick(), tick);
     this.timer.unref();
@@ -111,12 +116,16 @@ export class Hub {
     if (this.stopped) { ws.terminate(); return; }
     this.sockets.add(ws);
     let connection: Connection | undefined;
-    const hello = setTimeout(() => this.fail(ws, "unauthorized", "连接后没有及时发 hello"), this.options.settings.helloTimeoutMs);
+    const hello = setTimeout(() => {
+      this.options.logger?.warn("手机握手超时，未收到 hello，可重试（1013）。");
+      this.close(ws, 1013, "hello-timeout");
+    }, this.options.settings.helloTimeoutMs);
     hello.unref();
     ws.on("error", () => {});
-    ws.on("close", () => {
+    ws.on("close", code => {
       clearTimeout(hello);
       this.sockets.delete(ws);
+      if (connection) this.history.end(connection.linkId, connection.lastIn, this.now(), "socket_close", code);
       if (connection && this.live.get(connection.device.id) === connection) {
         this.live.delete(connection.device.id);
         this.report();
@@ -134,6 +143,10 @@ export class Hub {
         return;
       }
       connection.lastIn = this.now();
+      if (connection.lastIn - connection.recordedAt >= 60_000) {
+        connection.recordedAt = connection.lastIn;
+        this.history.activity(connection.linkId, connection.lastIn);
+      }
       this.handle(connection, frame);
     });
   }
@@ -146,14 +159,18 @@ export class Hub {
       return;
     }
     const previous = this.live.get(found.id);
-    if (previous) this.close(previous.ws, CLOSE.replaced, "replaced");
     const now = this.now();
+    if (previous) {
+      this.history.end(previous.linkId, previous.lastIn, now, "replaced", CLOSE.replaced);
+      this.close(previous.ws, CLOSE.replaced, "replaced");
+    }
+    const linkId = this.history.open(found.id, now, hello.client);
     this.store.touch(found.id, hello.device.name, hello.device.platform, now);
     // A phone that remembers more than the host has (state reset) keeps its ordering.
     this.store.raiseSeq(found.id, hello.lastSeq);
     this.acknowledge(found.id, hello.lastSeq);
     const device = this.store.device(found.id) ?? invariantFailure("Expected this.store.device");
-    const connection: Connection = { ws, device, tokenHash, remote, lastIn: now, lastPing: 0, ready: false, chain: Promise.resolve() };
+    const connection: Connection = { ws, device, linkId, recordedAt: now, tokenHash, remote, lastIn: now, lastPing: 0, ready: false, chain: Promise.resolve() };
     this.live.set(device.id, connection);
     void this.options.agent().then(agent => {
       if (this.live.get(device.id) !== connection) return;
@@ -164,7 +181,10 @@ export class Hub {
       connection.ready = true;
       this.badge(device.id);
       this.report();
-    }).catch(() => this.fail(ws, "unauthorized", "主机暂时读不到状态"));
+    }).catch(() => {
+      this.history.end(linkId, connection.lastIn, this.now(), "agent_unavailable", 1013);
+      this.close(ws, 1013, "agent-unavailable");
+    });
     return connection;
   }
 
@@ -414,6 +434,7 @@ export class Hub {
       }
       if (this.live.get(deviceId) !== connection) continue;
       if (now - connection.lastIn >= deadAfterMs) {
+        this.history.end(connection.linkId, connection.lastIn, now, "heartbeat_timeout");
         connection.ws.terminate();
       } else if (now - Math.max(connection.lastIn, connection.lastPing) >= pingAfterMs) {
         connection.lastPing = now;
@@ -432,6 +453,7 @@ export class Hub {
     this.typingTimers.clear();
     for (const waiting of this.waiters.values()) for (const waiter of [...waiting]) waiter.resolve(false);
     this.waiters.clear();
+    for (const c of this.live.values()) this.history.end(c.linkId, c.lastIn, this.now(), "host_stop", CLOSE.goingAway);
     const closed = [...this.sockets].map(ws => new Promise<void>(resolve => {
       if (ws.readyState === WebSocket.CLOSED) return resolve();
       ws.once("close", () => resolve());

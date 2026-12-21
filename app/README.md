@@ -4,6 +4,10 @@
 
 实现时的取舍和协议没写清的地方见 [协议落地说明](docs/protocol-notes.md)。
 
+## Hub 文件
+
+已配对设备还可经 pa-remote 访问 `/pa-app/files/hub/<请求 ID>`，POST 创建或恢复、PUT 分块、DELETE 取消。普通附件下载支持单个不超过 256 KiB 的 Range。`device.inbox` 默认保存在本通道状态目录下的 `inbox/device.inbox`，可用 `PA_HUB_INBOX` 覆盖收件根目录。收件箱不自动发消息。`pa.chat` 上传完成后按已有设备附件协议发信。
+
 ## 安装和配置
 
 需要 Node.js 24.9+，以及已启用 `paImGateway` 和 `webServer` 服务的 DSH `pa` profile。在本目录安装依赖并添加插件。
@@ -97,3 +101,7 @@ tailscale serve status
 ## 许可
 
 MIT，见 [LICENSE](LICENSE)。
+
+## 连接诊断
+
+握手超时及读取助手信息暂时失败以 1013 关闭，请保留配对重试。4401 用于未鉴权和撤权，4409 保持新连接取代旧连接的规则。可选的 hello.client 在认证后登记运行时、应用版本和有限的断网事件。主机的 app_connection 和 app_link_event 只记录时间和固定诊断字段。客户端重连时清理超过 14 天的记录，删除设备和更新令牌会同步清空关联记录。

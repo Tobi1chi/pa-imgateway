@@ -205,7 +205,8 @@ export class FakePhone {
     clearTimeout(this.retry);
     const ws = this.ws;
     if (!ws || ws.readyState === WebSocket.CLOSED) return;
-    const closed = once(ws, "close");
+    // terminate() on CONNECTING emits error before close. Wait for actual cleanup.
+    const closed = new Promise<void>(resolve => ws.once("close", () => resolve()));
     ws.terminate();
     await closed;
   }

@@ -32,12 +32,12 @@ test("没配对时报告 needs-login，连上 connected，断开 reconnecting", 
   await eventually(() => f.recorder.status() === "reconnecting");
 });
 
-test("鉴权：hello 超时、错令牌、先发别的帧都以 4401 关闭", async t => {
+test("鉴权：hello 超时可重试，错令牌和未鉴权发帧以 4401 关闭", async t => {
   const f = await fixture(t);
   await f.adapter.start(f.recorder.sink);
   const silent = await rawSocket(f.server.ws);
-  assert.equal(await silent.closed, 4401);
-  assert.deepEqual(silent.frames.map(x => [x.t, x.code]), [["error", "unauthorized"]]);
+  assert.equal(await silent.closed, 1013);
+  assert.equal(silent.frames.length, 0);
 
   const wrong = await rawSocket(f.server.ws);
   wrong.ws.send(JSON.stringify({ t: "hello", v: 1, token: "not-a-real-token", device: { id: "phone-1", name: "x", platform: "ios" }, lastSeq: 0 }));

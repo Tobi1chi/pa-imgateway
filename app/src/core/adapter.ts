@@ -1,4 +1,5 @@
 import { CHANNEL, defaultAvatar, settings as resolveSettings } from "./config.ts";
+import { Transfers } from "./transfers.ts";
 import { FileStore } from "./files.ts";
 import { agentInfo, httpRoutes, PATHS } from "./http.ts";
 import { Hub, MAX_TEXT_LENGTH } from "./hub.ts";
@@ -22,6 +23,7 @@ export function createAppAdapter(options: AppAdapterOptions): AppAdapter {
     let store: Store | undefined;
     let hub: Hub | undefined;
     let files: FileStore | undefined;
+    let transfers: Transfers | undefined;
     let sink: ChannelSink | undefined;
     let stopping: Promise<void> | undefined;
     let failed: string | undefined;
@@ -31,6 +33,7 @@ export function createAppAdapter(options: AppAdapterOptions): AppAdapter {
     const prune = () => {
       if (!store || !files) return;
       try {
+        transfers?.prune();
         void files.remove(store.prune(now(), settings.fileRetentionDays * 86_400_000));
       } catch {
         logger?.warn("清理手机通道的旧文件时出错。");
@@ -47,10 +50,11 @@ export function createAppAdapter(options: AppAdapterOptions): AppAdapter {
           const withdrawn = store.withdrawStale();
           if (withdrawn) logger?.info(`撤回了 ${withdrawn} 条上次没等到确认的手机消息。`);
           files = new FileStore(options.stateDir, store, now);
+          transfers = new Transfers(files);
           hub = new Hub({ store, files, settings, logger, now, agent: agentInfo(settings, avatarPath) });
           const live = hub;
           for (const route of httpRoutes({
-            store, files, settings, avatarPath, binder: options.binder, logger, now,
+            store, files, transfers, settings, avatarPath, binder: options.binder, logger, now,
             paired: device => { live.revalidate(device.id); live.report(); },
             respondToCall: (device, key, answer) => live.respondToCall(device, key, answer),
             startVoiceCall: options.startVoiceCall,

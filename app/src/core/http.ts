@@ -4,6 +4,7 @@ import { readFile, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { type FileStore, TooLarge } from "./files.ts";
+import { Transfers } from "./transfers.ts";
 import { parseDevice } from "./frames.ts";
 import { hashToken, newToken, normalizeCode } from "./pairing.ts";
 import type { Store } from "./store.ts";
@@ -46,6 +47,7 @@ function imageType(bytes: Buffer): string | undefined {
 export interface HttpOptions {
   store: Store;
   files: FileStore;
+  transfers?: Transfers;
   settings: Settings;
   avatarPath: string;
   binder?: Binder;
@@ -137,10 +139,20 @@ export function httpRoutes(options: HttpOptions): WebRoute[] {
     }),
   };
 
+  const transfers = options.transfers ?? new Transfers(files);
   const fileRoute: WebRoute = {
     kind: "prefix", path: PATHS.files,
     handler: guard(async (req, res) => {
       const path = new URL(req.url ?? "/", "http://pa-app").pathname;
+      const upload = `${PATHS.files}/hub/`;
+      if (path.startsWith(upload)) {
+        const device = authenticate(req,res);
+        if (!device) return;
+        if (req.headers["x-pa-remote-device"] !== device.id) return json(res,403,{error:"device-mismatch"});
+        if (!["POST","PUT","DELETE"].includes(req.method ?? "")) return json(res,405,{});
+        const out=await transfers.handle(req,device.id,hashToken(bearer(req) ?? invariantFailure("Expected authenticated request")),path.slice(upload.length),settings.maxUploadBytes);
+        return json(res,out.status,out.body);
+      }
       if (path === PATHS.files) {
         if (!method(req, res, "POST")) return;
         const device = authenticate(req, res);
@@ -162,6 +174,16 @@ export function httpRoutes(options: HttpOptions): WebRoute[] {
       if (!row || !info?.isFile()) return json(res, 404, { error: "not-found" });
       res.statusCode = 200;
       res.setHeader("content-type", row.mime);
+      if(req.headers.range){
+        const range=/^bytes=(\d+)-(\d+)$/.exec(req.headers.range);
+        const start=Number(range?.[1]), end=Math.min(Number(range?.[2]),info.size-1);
+        if(!range||!Number.isSafeInteger(start)||start>end||end-start>=256*1024) return json(res,416,{});
+        res.statusCode=206;
+        res.setHeader("content-range",`bytes ${start}-${end}/${info.size}`);
+        res.setHeader("content-length",end-start+1);
+        await pipeline(createReadStream(row.path,{start,end}),res);
+        return;
+      }
       res.setHeader("content-length", info.size);
       res.setHeader("cache-control", "private, max-age=86400");
       if (row.name) res.setHeader("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(row.name)}`);
