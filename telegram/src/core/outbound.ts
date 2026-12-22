@@ -421,15 +421,17 @@ export class Sender {
           this.signal.throwIfAborted();
           const batch = this.edits.get(key) ?? invariantFailure("Expected this.edits.get");
           this.edits.delete(key);
-          this.lastEdit.delete(key);
-          this.lastEdit.set(key, Date.now());
-          if (this.lastEdit.size > 10_000) this.lastEdit.delete((this.lastEdit.keys().next().value ?? invariantFailure("Expected this.lastEdit.keys")));
           let result: SendResult;
           try {
             result = await this.editSerial(chat, id, batch.message);
           } catch (error) {
             result = this.explain(error);
           }
+          // Connection setup, formatting and retries can consume the whole
+          // interval. Start the cooldown after the previous edit settles.
+          this.lastEdit.delete(key);
+          this.lastEdit.set(key, Date.now());
+          if (this.lastEdit.size > 10_000) this.lastEdit.delete((this.lastEdit.keys().next().value ?? invariantFailure("Expected this.lastEdit.keys")));
           batch.waiters.forEach(resolve => { resolve(result); });
         });
       }

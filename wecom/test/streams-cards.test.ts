@@ -448,7 +448,7 @@ test("标题完整时按去掉第一段后的正文折叠，降级文字仍带�
   assert.equal(frames[0].body.template_card.main_title.title, title);
   assert.equal(frames[0].body.template_card.sub_title_text, content);
 
-  r.fake.configure(frame => frame.body.msgtype === "template_card" ? { code: 40058 } : undefined);
+  r.fake.configure(frame => frame.cmd === send && frame.body.msgtype === "template_card" ? { code: 40058 } : undefined);
   assert.ok((await r.adapter.send({ ...input, key: "card-copy-fallback" })).ok);
   assert.ok((r.fake.requests(send).at(-1) ?? assert.fail("Expected r.fake.requests")).body.markdown.content.startsWith(input.text + "\n\n"));
 });

@@ -13,8 +13,7 @@ import { mainAuthority } from "./voice-call.ts";
 
 const { lookup } = createRequire(import.meta.url)("mime-types") as { lookup(path: string): string | false };
 const imageMimes = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
-const successSuffix = "。没别的事就直接结束，不用再写正文";
-const reminderText = "上一轮的正文用户没看到。要让用户看到，就用 im_send 发一遍；不用让用户知道就直接结束，什么也不写。";
+const reminderText = '回执缺失，上一轮文字仅在内部。发送文字请调用工具 im_send({"text":"…"})。';
 
 interface PaVoice {
   synthesizeNote(text: string, signal?: AbortSignal): Promise<Attachment>;
@@ -35,7 +34,8 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
   const logger = ctx.logger;
   let disposed = false;
   type Turn = { number: number; replyTo?: string; web?: boolean; calls: Map<string, string>; lastSuccessfulTool?: string;
-    hasUser?: boolean; voice?: boolean; reminder?: boolean; sent?: boolean; sentTexts?: Set<string>; hasText?: boolean;
+    hasUser?: boolean; voice?: boolean; relay?: boolean; reminder?: boolean; delegated?: boolean;
+    sent?: boolean; sentTexts?: Set<string>; pending?: Set<string>; hasText?: boolean;
     route?: string; stopTyping?: () => void };
   let turn: Turn | undefined;
   const branchTurns = new WeakMap<object, Turn>();
@@ -79,8 +79,12 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
       if (source.paMessage || source.kind === "user" || replyTo) {
         turn.hasUser = true;
         turn.voice = source.paMessage?.channel === "voice" || event.data.id.startsWith("pa-voice:");
-        turn.reminder = turn.sent = turn.hasText = false;
+        turn.relay = source.paMessage
+          ? source.paMessage.channel === "voice" && source.paMessage.id.startsWith("pa-voice:")
+          : event.data.id.startsWith("pa-voice:");
+        turn.reminder = turn.sent = turn.hasText = turn.delegated = false;
         turn.sentTexts = undefined;
+        turn.pending = undefined;
       }
       if (replyTo) {
         turn.replyTo = replyTo;
@@ -100,23 +104,34 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
       if (!isError && name !== undefined) {
         const actions = name === "shell" ? (event.data.meta as { paActions?: { name: string; success: boolean }[] } | undefined)?.paActions : undefined;
         turn.lastSuccessfulTool = actions?.length ? actions.findLast(a => a.success)?.name ?? turn.lastSuccessfulTool : name;
+        if (name === "coding" || name === "browser") turn.delegated = true;
         if (name === "im_send" || name === "voice_call") {
           turn.sent = true;
           turn.stopTyping?.();
         }
       }
     } else if (turn && event.type === "turn/end") {
-      const { number, replyTo, web, lastSuccessfulTool, stopTyping, reminder, sent, hasText, voice } = turn;
+      const { number, replyTo, web, lastSuccessfulTool, stopTyping, reminder, delegated, sent, hasText, voice } = turn;
       turn = undefined;
       stopTyping?.();
       const { reason } = event.data;
-      if (reason.kind === "completed" && !sent && hasText && !voice && !reminder) {
+      // A successfully started worker will wake this parent on settlement.
+      // A wait turn needs no second inference just to announce the wait.
+      const waiting = delegated && ctx.agents.list().some(child =>
+        child.session.header.parentSession === id && child.session.header.origin === "subagent" && child.status === "running");
+      if (reminder && !sent && !waiting && !voice && hasText) {
+        // A second plain answer is still internal, even if it claims delivery.
+        channel("pa.trace").publish({ action: "im.reply", status: "no-dispatch", sessionId: id, turn: number });
+      }
+      if (reason.kind === "completed" && !sent && hasText && !voice && !reminder && !waiting) {
         // Let DSH finish publishing turn/end and settle the current driver before followup.
         setImmediate(() => {
           if (disposed) return;
           try {
-            ctx.agents.get(id)?.followup(createUserMessage({
-              source: { kind: "pa-imgateway", form: "notice", summary: "上一轮的正文用户没看到。",
+            const agent = ctx.agents.get(id);
+            if (!agent) return;
+            agent.followup(createUserMessage({
+              source: { kind: "pa-imgateway", form: "notice", summary: "上一轮正文未送达。",
                 ...(replyTo === undefined ? {} : { replyTo }), ...(web === undefined ? {} : { web }) },
               content: [{ type: "text", text: reminderText }],
             }));
@@ -140,13 +155,13 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
 
   ctx.tools.register(defineTool({
     name: "im_send",
-    description: "要让用户看到，就用这个工具。你的正文用户看不到。一轮可以调用多次，收到结果后不用重复发。",
+    description: "给用户发消息，回执标明送达状态。",
     parameters: {
       morning:{type:"boolean",description:"仅晨报发送设为 true"},items:{type:"array",items:{type:"string"},description:"本次晨报实际覆盖的待看编号"},
       text: { type: "string", required: true, description: "回复正文" },
       options: { type: "array", items: { type: "string" }, description: "可点选的回答" },
       files: { type: "array", items: { type: "string" }, description: "本机文件，相对路径以会话工作目录为准" },
-      topic: { type: "string", description: "所属话题" },
+      topic: { type: "string", description: "关联已有现状卡的 T-N 编号，日常消息留空" },
       to: { type: "string", description: "通道或会话 ID。留空回用户最后说话的地方，本轮无来信就发最近用过的 IM 私聊" },
       voice: { type: "string", description: "想用语音聊时填写口语正文。用户用语音说话时可以用，平时也可以自然地选用。text 保留可读内容。" },
     },
@@ -160,62 +175,77 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
       const text = args.text.trim();
       if (!text) throw new Error("失败：正文不能为空");
       const to = args.to?.trim();
+      const bus = ctx.get("paAgentmsg") as { isVoiceBranch?(agent: object): boolean } | undefined;
+      if (!to && (current.relay || bus?.isVoiceBranch?.(agent)))
+        throw new Error("通话回复经语音播报。另发文字请指定已绑定的 IM 通道。");
       // The same text to the same place twice in a row is a model slip.
       const sameText = JSON.stringify([to ?? "", text, args.files ?? [], args.voice ?? ""]);
-      if (current.sentTexts?.has(sameText)) return "刚发过同样的话" + successSuffix;
-      const remember = () => {
-        current.sentTexts ??= new Set();
-        current.sentTexts.add(sameText);
-        // CLI delivery is nested in shell, so the outer tool result is not named im_send.
-        current.sent = true;
-        current.stopTyping?.();
-        current.stopTyping = undefined;
-        current.route = undefined;
-      };
-      const voice = ctx.get("paVoice") as PaVoice | undefined;
-      const route = !to && web ? { web: true } : await imOperation(() => host.resolveImRoute(to, replyTo));
-      if ("error" in route) throw new Error(`失败：${route.error}`);
-      const attachments: Attachment[] = [];
-      if (!("web" in route) && args.voice?.trim() && voice?.synthesizeNote) {
-        try {
-          attachments.push(await voice.synthesizeNote(args.voice, signal));
-        } catch {
-          signal?.throwIfAborted();
-          logger.info("语音消息合成失败，继续发送文字。");
+      if (current.sentTexts?.has(sameText)) return "刚发过同样的话";
+      current.pending ??= new Set();
+      const pending = current.pending;
+      if (pending.has(sameText)) return "排队中，同一条消息正在投递";
+      pending.add(sameText);
+      try {
+        const remember = () => {
+          if (current.pending !== pending) return;
+          current.sentTexts ??= new Set();
+          current.sentTexts.add(sameText);
+          // CLI delivery is nested in shell, so the outer tool result is not named im_send.
+          current.sent = true;
+          current.stopTyping?.();
+          current.stopTyping = undefined;
+          current.route = undefined;
+        };
+        const voice = ctx.get("paVoice") as PaVoice | undefined;
+        const route = !to && web ? { web: true } : await imOperation(() => host.resolveImRoute(to, replyTo));
+        if ("error" in route) throw new Error(`失败：${route.error}`);
+        // The web client renders Main's own tool records only. A private fork
+        // has no web delivery receipt and must not create one in the bus or L0.
+        if ("web" in route && session !== id) throw new Error("分支没有已绑定的 IM 通道，消息未送达。");
+        const attachments: Attachment[] = [];
+        if (!("web" in route) && args.voice?.trim() && voice?.synthesizeNote) {
+          try {
+            attachments.push(await voice.synthesizeNote(args.voice, signal));
+          } catch {
+            signal?.throwIfAborted();
+            logger.info("语音消息合成失败，继续发送文字。");
+          }
         }
-      }
-      if (args.files?.length) {
-        const cwd = await imOperation(() => ctx.workingDirectory.ensure(agent, signal));
-        for (const file of args.files) {
-          const path = resolve(cwd, file);
-          if (!(await stat(path).catch(() => undefined))?.isFile()) throw new Error(`失败：${file} 不存在或不是普通文件`);
-          const mime = lookup(path) || "application/octet-stream";
-          attachments.push({ path, mime, kind: imageMimes.has(mime) ? "image" : "file", name: basename(path) });
+        if (args.files?.length) {
+          const cwd = await imOperation(() => ctx.workingDirectory.ensure(agent, signal));
+          for (const file of args.files) {
+            const path = resolve(cwd, file);
+            if (!(await stat(path).catch(() => undefined))?.isFile()) throw new Error(`失败：${file} 不存在或不是普通文件`);
+            const mime = lookup(path) || "application/octet-stream";
+            attachments.push({ path, mime, kind: imageMimes.has(mime) ? "image" : "file", name: basename(path) });
+          }
         }
+        const service = ctx.get("paAgentmsg");
+        const imSend = service?.imSend;
+        const delivery = imSend ? await imOperation(() => imSend.call(service, { session, text, options: args.options, topic: args.topic })) : undefined;
+        if (delivery && "error" in delivery) throw new Error(delivery.error);
+        const brief=service as {morningReceipt?(key:string,confirmed:boolean,items:string[]):void}|undefined;
+        if ("web" in route) {
+          if(args.morning&&delivery)brief?.morningReceipt?.(delivery.key,true,args.items??[]);
+          remember();
+          return "已显示在网页";
+        }
+        const { key, buttons, topic } = delivery ?? {
+          key: `im:${session}:${number}:${callId}`, topic: args.topic,
+          buttons: args.options?.map((label, index) => ({ id: String(index + 1), label })),
+        };
+        if(args.morning)brief?.morningReceipt?.(key,false,args.items??[]);
+        const result = await imOperation(() => host.sendReply({ ...route, key, text, buttons, topic, attachments }));
+        channel("pa.trace").publish({sessionId:session,turn:number,callId,action:"im.send",deliveryId:key,status:result.delivered?"confirmed":result.reason});
+        if(args.morning&&result.delivered)brief?.morningReceipt?.(key,true,[]);
+        if (result.delivered || result.reason === "queued" || result.reason === "uncertain") remember();
+        if (result.delivered) return `已送达（${result.channel}）`;
+        if (result.reason === "queued") return "排队中，网关将自动补发";
+        if (result.reason === "uncertain") return "发送结果不明，等待核对";
+        throw new Error(result.reason === "stopped" ? "失败：通道网关已停止" : "失败：通道不支持这条消息");
+      } finally {
+        pending.delete(sameText);
       }
-      const service = ctx.get("paAgentmsg");
-      const imSend = service?.imSend;
-      const delivery = imSend ? await imOperation(() => imSend.call(service, { session, text, options: args.options, topic: args.topic })) : undefined;
-      if (delivery && "error" in delivery) throw new Error(delivery.error);
-      const brief=service as {morningReceipt?(key:string,confirmed:boolean,items:string[]):void}|undefined;
-      if ("web" in route) {
-        if(args.morning&&delivery)brief?.morningReceipt?.(delivery.key,true,args.items??[]);
-        remember();
-        return "已显示在网页" + successSuffix;
-      }
-      const { key, buttons, topic } = delivery ?? {
-        key: `im:${session}:${number}:${callId}`, topic: args.topic,
-        buttons: args.options?.map((label, index) => ({ id: String(index + 1), label })),
-      };
-      if(args.morning)brief?.morningReceipt?.(key,false,args.items??[]);
-      const result = await imOperation(() => host.sendReply({ ...route, key, text, buttons, topic, attachments }));
-      channel("pa.trace").publish({sessionId:session,turn:number,callId,action:"im.send",deliveryId:key,status:result.delivered?"confirmed":result.reason});
-      if(args.morning&&result.delivered)brief?.morningReceipt?.(key,true,[]);
-      if (result.delivered || result.reason === "queued" || result.reason === "uncertain") remember();
-      if (result.delivered) return `已送达（${result.channel}）` + successSuffix;
-      if (result.reason === "queued") return "排队中，会自动补发，不用重发" + successSuffix;
-      if (result.reason === "uncertain") return "发送结果不明，别重发" + successSuffix;
-      throw new Error(result.reason === "stopped" ? "失败：通道网关已停止" : "失败：通道不支持这条消息");
     },
   }), { when: ({ agent }) => mainAuthority(ctx,agent,id) });
 }

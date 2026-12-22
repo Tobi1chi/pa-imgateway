@@ -43,8 +43,8 @@ const send = (...args: ImArgs[]): Step => ({ send: args });
 const plain = (text: string) => plan({ final: text });
 const reasoningOnly = plan({ reasoning: "没有要回复的正文" });
 const toolResult = (text: string, isError = false) => ({ text: isError ? `Error: ${text}` : text, isError });
-const imResult = (text: string) => toolResult(`${text}。没别的事就直接结束，不用再写正文`);
-const reminderText = "上一轮的正文用户没看到。要让用户看到，就用 im_send 发一遍；不用让用户知道就直接结束，什么也不写。";
+const imResult = (text: string) => toolResult(text);
+const reminderText = '回执缺失，上一轮文字仅在内部。发送文字请调用工具 im_send({"text":"…"})。';
 function model() {
   const requests: WireMessage[][] = [];
   const childTools: string[][] = [];
@@ -443,7 +443,7 @@ test("im_send 结果不明也返回结束提示，正文不会触发补发提醒
   await app.cmd("fail-next", "timeout");
   await app.cmd("say", plan(send({ text: "可能已经送达" }), { final: "只用于验证不重复提醒" }));
   const after = await nextTurnEnd(app, before);
-  assert.deepEqual(after.toolResults.slice(before.toolResults.length), [imResult("发送结果不明，别重发")]);
+  assert.deepEqual(after.toolResults.slice(before.toolResults.length), [imResult("发送结果不明，等待核对")]);
   assert.equal((await app.sent()).length, baseline);
 });
 
@@ -769,7 +769,7 @@ test("im_send 断线时报告排队，重连与 SIGKILL 重启分别补发一次
     await app.cmd("disconnect");
     gate.release();
     const queued = await nextTurnEnd(app, before);
-    assert.deepEqual(queued.toolResults.at(-1), imResult("排队中，会自动补发，不用重发"));
+    assert.deepEqual(queued.toolResults.at(-1), imResult("排队中，网关将自动补发"));
     assert(!(await app.sent()).some(item => item.message.text === text));
     if (text === "重连时补发") {
       await app.cmd("reconnect");
