@@ -132,7 +132,8 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
       const { reason } = event.data;
       // A successfully started worker will wake this parent on settlement.
       // A wait turn needs no second inference just to announce the wait.
-      const waiting = delegated && ctx.agents.list().some(child =>
+      // A progress update may also be about a worker from an earlier turn.
+      const waiting = (delegated || progressed) && ctx.agents.list().some(child =>
         child.session.header.parentSession === id && child.session.header.origin === "subagent" && child.status === "running");
       if (reminder && !sent && !waiting && !voice && hasText) {
         // A second plain answer is still internal, even if it claims delivery.

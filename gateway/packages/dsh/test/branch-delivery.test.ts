@@ -188,4 +188,8 @@ test("a progress note goes out but still owes an answer", async () => {
   waiting.emit(root, "tool/call", { callId: "w", name: "browser", arguments: "{}" });
   waiting.emit(root, "tool/result", { message: { toolCallId: "w", isError: false } });
   assert.deepEqual(await end(waiting), []);
+  const update = start();
+  update.child.status = "running";
+  await deliver(update, "助理还在看，快好了", true);
+  assert.deepEqual(await end(update), [], "an update on an earlier worker needs no reminder");
 });
