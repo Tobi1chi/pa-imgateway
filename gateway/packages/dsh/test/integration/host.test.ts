@@ -36,7 +36,7 @@ interface Stats {
   imCalls: { session: string; text: string; options?: string[]; topic?: string }[];
   recipient?: { id: string; priority: number };
 }
-type ImArgs = { text: string; options?: string[]; files?: string[]; topic?: string; to?: string };
+type ImArgs = { text: string; progress?: boolean; options?: string[]; files?: string[]; topic?: string; to?: string };
 type Step = { send: ImArgs[] } | { checkFails: boolean } | { final: string } | { reasoning: string };
 const plan = (...steps: Step[]) => "im-fixture " + q(steps);
 const send = (...args: ImArgs[]): Step => ({ send: args });
@@ -45,6 +45,7 @@ const reasoningOnly = plan({ reasoning: "没有要回复的正文" });
 const toolResult = (text: string, isError = false) => ({ text: isError ? `Error: ${text}` : text, isError });
 const imResult = (text: string) => toolResult(text);
 const reminderText = '回执缺失，上一轮文字仅在内部。发送文字请调用工具 im_send({"text":"…"})。';
+const progressReminder = '刚才只发了进度，结果还没告诉用户。请用 im_send({"text":"…"}) 发送结果。后台任务还没完成就直接结束本轮。';
 function model() {
   const requests: WireMessage[][] = [];
   const childTools: string[][] = [];
@@ -77,7 +78,7 @@ function model() {
     let answer = "";
     let reasoning = "这一轮没有其他操作";
     let calls: { name: string; args: object }[] = [];
-    if (prompt.startsWith("im-fixture ") || prompt.includes(reminderText)) {
+    if (prompt.startsWith("im-fixture ") || prompt.includes(reminderText) || prompt.includes(progressReminder)) {
       const steps = prompt.startsWith("im-fixture ") ? JSON.parse(prompt.slice("im-fixture ".length)) as Step[] : reminderSteps;
       const step = steps[round];
       if (step && "send" in step) calls = step.send.map(args => ({ name: "im_send", args }));
@@ -354,6 +355,33 @@ test("网页与群聊漏发后补一轮，im_send 沿用原路由和群聊引用
     const sent = (await app.sent()).slice(baseline).map(({ message }) => [message.text, message.conversation, message.replyTo]);
     assert.deepEqual(sent, web ? [] : [[text, "missed-group", replyTo?.split(":").at(-1)]]);
   }
+});
+
+test("开场话照常送达，漏了结果补一轮，发过结果就不再提醒", { timeout: 25_000 }, async t => {
+  const env = await environment(t);
+  const app = await env.boot();
+  await env.pair(app);
+  const opener = { text: "我先翻翻日历", progress: true };
+  const say = async (steps: Step[]) => {
+    const before = await app.stats();
+    const baseline = (await app.sent()).length;
+    const replyTo = await app.cmd<string>("say-in", { conversation: "progress-group", group: true, text: plan(...steps) });
+    return { before, baseline, replyTo };
+  };
+  const texts = async (baseline: number) => (await app.sent()).slice(baseline).map(({ message }) => message.text);
+
+  env.fake.replyToReminder(send({ text: "明早九点到" }));
+  const missed = await say([send(opener), { checkFails: false }, { final: "查完了" }]);
+  const reminded = await remindedTurns(app, missed.before);
+  assert.deepEqual(reminded.reminders.at(-1), { text: progressReminder, web: false, replyTo: missed.replyTo });
+  assert.deepEqual(await texts(missed.baseline), [opener.text, "明早九点到"]);
+
+  const complete = await say([send(opener), { checkFails: false }, send({ text: "九点半到" }), { final: "已答复" }]);
+  const after = await nextTurnEnd(app, complete.before);
+  assert.equal(after.turnEnds.at(-1)?.kind, "completed");
+  await delay(200);
+  assert.equal((await app.stats()).reminders.length, complete.before.reminders.length);
+  assert.deepEqual(await texts(complete.baseline), [opener.text, "九点半到"]);
 });
 
 test("提醒轮空回复不补也不发通道失败提示", { timeout: 25_000 }, async t => {

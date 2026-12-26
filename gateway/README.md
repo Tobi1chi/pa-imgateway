@@ -89,6 +89,7 @@ CLI 与插件共用 `$PA_DATA_DIR/pa-imgateway/gateway/gateway.sqlite`。未设�
 - 留空 `to` 会回复本轮最后一条用户来信（网页来信只在网页显示，IM 群聊会引用来信）；本轮无用户来信时走最近用过的 IM 私聊，未绑定通道时只在网页显示。`to` 可以是已绑定的通道 ID、主人发过消息的会话 ID，或 `通道:会话`。网页轮也可通过 `to` 发送 IM，指定目标时省略来信引用。
 - `topic` 可将消息和按钮回答关联到同一话题。安装支持 `imSend` 的 `paAgentmsg` 时，网页和 IM 回复都会先登记，IM 发送使用返回的 key、按钮和话题；没有总线时，IM 按钮点击作为用户消息进入主会话。工具会报告网页显示、送达、排队、结果不明或失败，排队消息由网关补发。
 - `im_send` 成功后会提示主 PA 可以直接结束本轮。正常结束的轮次若在最后一条用户消息之后只留下正文、没有成功调用 `im_send`，网关会沿用原回复路由提醒主 PA 一次（语音轮和没有新来信的提醒轮除外）。
+- `progress: true` 表示开工前的一句话或中途进展。消息照常送达，但不算答复：本轮正常结束时还没有发出结果，网关会提醒主 PA 一次。Coding 或 Browser 仍在执行时先不提醒。
 
 ## 配置项
 
@@ -132,7 +133,7 @@ CLI 与插件共用 `$PA_DATA_DIR/pa-imgateway/gateway/gateway.sqlite`。未设�
 
 ### IM 来信识别与错误提示
 
-网关通过 `source.paMessage` 或 `pa-agentmsg` 来源的 `replyTo` 识别 IM 来信。按钮入站 ID 带 `action:` 前缀，引用指向按钮所在消息。IM 来信轮次出错时，网关最多发一次失败提示；遇到 `EMPTY_RESPONSE` 时，若本轮最后一条 IM 来信之后最后一个成功的工具是 `im_send`，网关跳过提示。交给 `paAgentmsg` 的来信由其负责失败提示。
+网关通过 `source.paMessage` 或 `pa-agentmsg` 来源的 `replyTo` 识别 IM 来信。按钮入站 ID 带 `action:` 前缀，引用指向按钮所在消息。IM 来信轮次出错时，网关最多发一次失败提示；遇到 `EMPTY_RESPONSE` 时，若本轮最后一条 IM 来信之后最后一个成功的工具是 `im_send`（不计 `progress` 消息），网关跳过提示。交给 `paAgentmsg` 的来信由其负责失败提示。
 
 ### 出站顺序控制
 
