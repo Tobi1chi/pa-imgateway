@@ -89,6 +89,7 @@ Channel states, queues, pending pairing messages, and received attachments are s
 - Leaving `to` empty replies to the last user message in the current turn (web messages show on web only; IM group chats quote the incoming message). If no user message exists in the turn, it routes to the most recently used IM DM, or web-only if no channel is bound. `to` accepts a bound channel ID, a conversation ID where the owner has sent messages, or `channel:conversation`. Web turns can also send to IM via `to`, omitting incoming-message quotes when an explicit target is given.
 - `topic` links messages and button responses to the same topic. When `paAgentmsg` with `imSend` support is installed, both web and IM replies are registered first, and IM delivery uses the returned key, buttons, and topic. Without the bus, IM button clicks enter the main session as user messages. The tool reports web-displayed, delivered, queued, unknown, or failed states; queued messages are retried by the gateway.
 - After a successful `im_send`, the tool hints that the main PA may end the turn directly. If a turn ends normally leaving plain assistant text after the last user message without a successful `im_send`, the gateway reminds the main PA once along the original reply route (excluding voice turns and reminder turns with no new incoming message).
+- `progress: true` marks a note sent before or during work. It is delivered as usual but does not count as the answer: if the turn ends normally with no result sent, the gateway reminds the main PA once. The reminder is held while a Coding or Browser worker is still running.
 
 ## Configuration
 
@@ -130,7 +131,7 @@ Override `pa-imgateway` settings in your DSH profile patch as needed. Available 
 
 ### Inbound IM Recognition & Failure Notices
 
-The gateway identifies IM incoming messages via `source.paMessage` or `replyTo` from `pa-agentmsg`. Button inbound IDs carry an `action:` prefix and quote the message containing the button. When an IM turn fails, the gateway sends at most one failure notice. On `EMPTY_RESPONSE`, the gateway skips the notice if the last successful tool after the final IM message in the turn was `im_send`. Messages handed to `paAgentmsg` have their failure notices handled by it.
+The gateway identifies IM incoming messages via `source.paMessage` or `replyTo` from `pa-agentmsg`. Button inbound IDs carry an `action:` prefix and quote the message containing the button. When an IM turn fails, the gateway sends at most one failure notice. On `EMPTY_RESPONSE`, the gateway skips the notice if the last successful tool after the final IM message in the turn was `im_send` (`progress` notes do not count). Messages handed to `paAgentmsg` have their failure notices handled by it.
 
 ### Outbound Ordering
 

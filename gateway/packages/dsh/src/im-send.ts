@@ -14,6 +14,7 @@ import { mainAuthority } from "./voice-call.ts";
 const { lookup } = createRequire(import.meta.url)("mime-types") as { lookup(path: string): string | false };
 const imageMimes = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
 const reminderText = '回执缺失，上一轮文字仅在内部。发送文字请调用工具 im_send({"text":"…"})。';
+const progressReminder = '刚才只发了进度，结果还没告诉用户。请用 im_send({"text":"…"}) 发送结果。后台任务还没完成就直接结束本轮。';
 
 interface PaVoice {
   synthesizeNote(text: string, signal?: AbortSignal): Promise<Attachment>;
@@ -30,12 +31,23 @@ async function imOperation<T>(run: () => T | Promise<T>): Promise<T> {
   catch { throw new Error("失败：无法记录或发送 IM 消息"); }
 }
 
+function isProgress(args: string) {
+  try { return (JSON.parse(args) as { progress?: unknown }).progress === true; }
+  catch { return false; }
+}
+
+/** Only an answer clears the debt a progress note leaves behind. */
+function recordSent(turn: { sent?: boolean; progressed?: boolean }, progress?: boolean) {
+  if (progress) turn.progressed = true;
+  else Object.assign(turn, { sent: true, progressed: false });
+}
+
 export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
   const logger = ctx.logger;
   let disposed = false;
-  type Turn = { number: number; replyTo?: string; web?: boolean; calls: Map<string, string>; lastSuccessfulTool?: string;
+  type Turn = { number: number; replyTo?: string; web?: boolean; calls: Map<string, { name: string; progress: boolean }>; lastSuccessfulTool?: string;
     hasUser?: boolean; voice?: boolean; relay?: boolean; reminder?: boolean; delegated?: boolean;
-    sent?: boolean; sentTexts?: Set<string>; pending?: Set<string>; hasText?: boolean;
+    sent?: boolean; progressed?: boolean; sentTexts?: Set<string>; pending?: Set<string>; hasText?: boolean;
     route?: string; stopTyping?: () => void };
   let turn: Turn | undefined;
   const branchTurns = new WeakMap<object, Turn>();
@@ -96,34 +108,38 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
     } else if (turn && event.type === "assistant/message") {
       turn.hasText = event.data.message.content.some(block => block.type === "text" && block.text.trim());
     } else if (turn && event.type === "tool/call") {
-      turn.calls.set(event.data.callId, event.data.name);
+      const { callId, name, arguments: args } = event.data;
+      turn.calls.set(callId, { name, progress: name === "im_send" && isProgress(args) });
     } else if (turn && event.type === "tool/result") {
       const { toolCallId: callId, isError } = event.data.message;
-      const name = turn.calls.get(callId);
+      const call = turn.calls.get(callId);
       turn.calls.delete(callId);
-      if (!isError && name !== undefined) {
-        const actions = name === "shell" ? (event.data.meta as { paActions?: { name: string; success: boolean }[] } | undefined)?.paActions : undefined;
-        turn.lastSuccessfulTool = actions?.length ? actions.findLast(a => a.success)?.name ?? turn.lastSuccessfulTool : name;
+      if (!isError && call?.progress) turn.stopTyping?.();
+      else if (!isError && call) {
+        const { name } = call;
+        const actions = name === "shell" ? (event.data.meta as { paActions?: { name: string; success: boolean; progress?: boolean }[] } | undefined)?.paActions : undefined;
+        turn.lastSuccessfulTool = actions?.length ? actions.findLast(a => a.success && !a.progress)?.name ?? turn.lastSuccessfulTool : name;
         if (name === "coding" || name === "browser") turn.delegated = true;
         if (name === "im_send" || name === "voice_call") {
-          turn.sent = true;
+          recordSent(turn);
           turn.stopTyping?.();
         }
       }
     } else if (turn && event.type === "turn/end") {
-      const { number, replyTo, web, lastSuccessfulTool, stopTyping, reminder, delegated, sent, hasText, voice } = turn;
+      const { number, replyTo, web, lastSuccessfulTool, stopTyping, reminder, delegated, sent, progressed, hasText, voice } = turn;
       turn = undefined;
       stopTyping?.();
       const { reason } = event.data;
       // A successfully started worker will wake this parent on settlement.
       // A wait turn needs no second inference just to announce the wait.
-      const waiting = delegated && ctx.agents.list().some(child =>
+      // A progress update may also be about a worker from an earlier turn.
+      const waiting = (delegated || progressed) && ctx.agents.list().some(child =>
         child.session.header.parentSession === id && child.session.header.origin === "subagent" && child.status === "running");
       if (reminder && !sent && !waiting && !voice && hasText) {
         // A second plain answer is still internal, even if it claims delivery.
         channel("pa.trace").publish({ action: "im.reply", status: "no-dispatch", sessionId: id, turn: number });
       }
-      if (reason.kind === "completed" && !sent && hasText && !voice && !reminder && !waiting) {
+      if (reason.kind === "completed" && !sent && (hasText || progressed) && !voice && !reminder && !waiting) {
         // Let DSH finish publishing turn/end and settle the current driver before followup.
         setImmediate(() => {
           if (disposed) return;
@@ -131,9 +147,9 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
             const agent = ctx.agents.get(id);
             if (!agent) return;
             agent.followup(createUserMessage({
-              source: { kind: "pa-imgateway", form: "notice", summary: "上一轮正文未送达。",
+              source: { kind: "pa-imgateway", form: "notice", summary: progressed ? "上一轮只发了进度。" : "上一轮正文未送达。",
                 ...(replyTo === undefined ? {} : { replyTo }), ...(web === undefined ? {} : { web }) },
-              content: [{ type: "text", text: reminderText }],
+              content: [{ type: "text", text: progressed ? progressReminder : reminderText }],
             }));
           } catch {
             logger.debug("漏发提醒未加入会话");
@@ -159,6 +175,7 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
     parameters: {
       morning:{type:"boolean",description:"仅晨报发送设为 true"},items:{type:"array",items:{type:"string"},description:"本次晨报实际覆盖的待看编号"},
       text: { type: "string", required: true, description: "回复正文" },
+      progress: { type: "boolean", description: "开工前的一句话或中途进展设为 true，之后仍要发结果。答复本身不填" },
       options: { type: "array", items: { type: "string" }, description: "可点选的回答" },
       files: { type: "array", items: { type: "string" }, description: "本机文件，相对路径以会话工作目录为准" },
       topic: { type: "string", description: "关联已有现状卡的 T-N 编号，日常消息留空" },
@@ -180,7 +197,10 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
         throw new Error("通话回复经语音播报。另发文字请指定已绑定的 IM 通道。");
       // The same text to the same place twice in a row is a model slip.
       const sameText = JSON.stringify([to ?? "", text, args.files ?? [], args.voice ?? ""]);
-      if (current.sentTexts?.has(sameText)) return "刚发过同样的话";
+      if (current.sentTexts?.has(sameText)) {
+        if (!args.progress) recordSent(current);
+        return "刚发过同样的话";
+      }
       current.pending ??= new Set();
       const pending = current.pending;
       if (pending.has(sameText)) return "排队中，同一条消息正在投递";
@@ -191,7 +211,7 @@ export function installImSend(ctx: Context, id: SessionId, host: ChannelHost) {
           current.sentTexts ??= new Set();
           current.sentTexts.add(sameText);
           // CLI delivery is nested in shell, so the outer tool result is not named im_send.
-          current.sent = true;
+          recordSent(current, args.progress);
           current.stopTyping?.();
           current.stopTyping = undefined;
           current.route = undefined;
